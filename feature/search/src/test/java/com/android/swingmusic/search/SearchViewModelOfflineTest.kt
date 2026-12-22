@@ -302,7 +302,7 @@ class SearchViewModelOfflineTest {
     }
 
     @Test
-    fun `while the server stays down a new query shows downloads without a loading state`() = runTest(dispatcher) {
+    fun `while the server stays down a new query loads first and shows downloads only after it fails`() = runTest(dispatcher) {
         serverUp = false
         val viewModel = viewModel()
         viewModel.type("sia")
@@ -313,10 +313,9 @@ class SearchViewModelOfflineTest {
         advanceUntilIdle()
 
         val waiting = viewModel.searchState.value
-        assertTrue(waiting.isOfflineResults)
-        assertTrue(waiting.isCheckingServer)
-        assertFalse(waiting.isLoadingTopResult)
-        assertEquals(listOf(alive), waiting.topSearchResults.tracks)
+        assertFalse(waiting.isOfflineResults)
+        assertFalse(waiting.isCheckingServer)
+        assertTrue(waiting.isLoadingTopResult)
 
         serverGate?.complete(Unit)
         advanceUntilIdle()

@@ -65,22 +65,22 @@ class SearchViewModel @Inject constructor(
     private fun searchTopResults(params: String, isRetry: Boolean = false) {
         topResultsJob?.cancel()
         topResultsJob = viewModelScope.launch {
-            val isConnected = networkStatus.isConnected()
-            val showsDownloads = (!isConnected || _searchState.value.isOfflineResults) &&
-                    showDownloadedMatches(params)
-            if (showsDownloads) {
-                if (!isConnected && !isRetry) return@launch
+            val keepsDownloads = isRetry && _searchState.value.isOfflineResults
+            if (keepsDownloads) {
                 updateSearchState { copy(isCheckingServer = true) }
+            } else if (!networkStatus.isConnected() && showDownloadedMatches(params)) {
+                return@launch
             }
 
             searchRepository.getTopSearchResults(params).collectLatest { result ->
                 when (result) {
                     is Resource.Loading -> {
-                        if (!showsDownloads) {
+                        if (!keepsDownloads) {
                             updateSearchState {
                                 copy(
                                     isLoadingTopResult = true,
                                     hasSearched = true,
+                                    isOfflineResults = false,
                                     topItemTracks = null
                                 )
                             }
@@ -88,7 +88,7 @@ class SearchViewModel @Inject constructor(
                     }
 
                     is Resource.Error -> {
-                        if (showsDownloads) {
+                        if (keepsDownloads) {
                             updateSearchState { copy(isCheckingServer = false) }
                         } else if (!showDownloadedMatches(params)) {
                             updateSearchState {

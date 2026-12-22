@@ -35,14 +35,17 @@ import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.rounded.ArrowCircleDown
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -124,6 +127,7 @@ private fun Search(
     artistsSearchResults: List<Artist>,
     onSearchParamChanged: (params: String) -> Unit,
     onRetrySearch: () -> Unit,
+    onViewDownloads: () -> Unit = {},
     onClickTopResultItem: (type: String, hash: String) -> Unit,
     onClickPlayTopResultItem: (type: String, hash: String) -> Unit,
     onClickTrackItem: (queue: List<Track>, index: Int) -> Unit,
@@ -197,10 +201,6 @@ private fun Search(
                             }
                         )
                     }
-
-                    if (isOfflineResults) {
-                        OfflineSearchStrip(isChecking = isCheckingServer, onRetry = onRetrySearch)
-                    }
                 }
             }
         ) { paddingValues ->
@@ -270,6 +270,15 @@ private fun Search(
                                     "No match found!"
                                 }
                             )
+
+                            if (isOfflineResults) {
+                                Spacer(modifier = Modifier.height(24.dp))
+                                OfflineResultsCard(
+                                    isChecking = isCheckingServer,
+                                    onRetry = onRetrySearch,
+                                    onViewDownloads = onViewDownloads
+                                )
+                            }
                         }
                     }
                 }
@@ -540,6 +549,16 @@ private fun Search(
                             }
                         }
 
+                        if (isOfflineResults) {
+                            item {
+                                OfflineResultsCard(
+                                    isChecking = isCheckingServer,
+                                    onRetry = onRetrySearch,
+                                    onViewDownloads = onViewDownloads
+                                )
+                            }
+                        }
+
                         item {
                             Spacer(modifier = Modifier.height(250.dp))
                         }
@@ -772,6 +791,7 @@ fun SearchScreen(
                         SearchUiEvent.OnRetrySearchTopResults
                     )
                 },
+                onViewDownloads = { navigator.gotoDownloads() },
                 onClickPlayTopResultItem = { type, hash ->
                     when (type) {
                         "artist" -> {
@@ -865,41 +885,75 @@ fun SearchScreen(
 }
 
 @Composable
-internal fun OfflineSearchStrip(isChecking: Boolean, onRetry: () -> Unit) {
-    Row(
+internal fun OfflineResultsCard(
+    isChecking: Boolean,
+    onRetry: () -> Unit,
+    onViewDownloads: () -> Unit
+) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 16.dp)
+            .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(start = 14.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(14.dp)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.CloudOff,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "Offline · searching downloaded music",
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1F)
-        )
-        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            if (isChecking) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    strokeCap = StrokeCap.Round
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.CloudOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1F)) {
+                Text(
+                    text = "Results from your downloads",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                IconButton(onClick = onRetry) {
-                    Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Retry")
+                Text(
+                    text = "The server couldn't be reached",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(onClick = onViewDownloads, modifier = Modifier.weight(1F)) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowCircleDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("View downloads")
+            }
+            OutlinedButton(
+                onClick = onRetry,
+                enabled = !isChecking,
+                modifier = Modifier.weight(1F)
+            ) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Retry")
             }
         }
     }

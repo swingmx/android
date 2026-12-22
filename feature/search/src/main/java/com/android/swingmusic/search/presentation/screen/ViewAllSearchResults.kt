@@ -205,15 +205,6 @@ fun ViewAllSearchResults(
                             )
                         }
                     }
-
-                    if (searchState.isOfflineResults) {
-                        OfflineSearchStrip(
-                            isChecking = searchState.isCheckingServer,
-                            onRetry = {
-                                searchViewModel.onSearchUiEvent(SearchUiEvent.OnRetrySearchTopResults)
-                            }
-                        )
-                    }
                 }
             }
         ) { pdValues ->
@@ -431,10 +422,24 @@ fun ViewAllSearchResults(
                                                 showTrackBottomSheet = true
                                             }
                                         )
+                                    }
 
-                                        if (index == tracks.data?.lastIndex) {
-                                            Spacer(modifier = Modifier.height(250.dp))
+                                    if (searchState.isOfflineResults) {
+                                        item {
+                                            OfflineResultsCard(
+                                                isChecking = searchState.isCheckingServer,
+                                                onRetry = {
+                                                    searchViewModel.onSearchUiEvent(
+                                                        SearchUiEvent.OnRetrySearchTopResults
+                                                    )
+                                                },
+                                                onViewDownloads = { navigator.gotoDownloads() }
+                                            )
                                         }
+                                    }
+
+                                    item {
+                                        Spacer(modifier = Modifier.height(250.dp))
                                     }
                                 }
                             }
@@ -462,6 +467,20 @@ fun ViewAllSearchResults(
                                                 navigator.gotoAlbumWithInfo(it)
                                             }
                                         )
+                                    }
+
+                                    if (searchState.isOfflineResults) {
+                                        item(span = { GridItemSpan(2) }) {
+                                            OfflineResultsCard(
+                                                isChecking = searchState.isCheckingServer,
+                                                onRetry = {
+                                                    searchViewModel.onSearchUiEvent(
+                                                        SearchUiEvent.OnRetrySearchTopResults
+                                                    )
+                                                },
+                                                onViewDownloads = { navigator.gotoDownloads() }
+                                            )
+                                        }
                                     }
 
                                     item(span = { GridItemSpan(2) }) {
@@ -493,6 +512,20 @@ fun ViewAllSearchResults(
                                                 navigator.gotoArtistInfo(artistHash)
                                             }
                                         )
+                                    }
+
+                                    if (searchState.isOfflineResults) {
+                                        item(span = { GridItemSpan(2) }) {
+                                            OfflineResultsCard(
+                                                isChecking = searchState.isCheckingServer,
+                                                onRetry = {
+                                                    searchViewModel.onSearchUiEvent(
+                                                        SearchUiEvent.OnRetrySearchTopResults
+                                                    )
+                                                },
+                                                onViewDownloads = { navigator.gotoDownloads() }
+                                            )
+                                        }
                                     }
 
                                     item(span = { GridItemSpan(2) }) {
