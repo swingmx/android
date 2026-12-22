@@ -417,7 +417,7 @@ class MediaControllerViewModel @Inject constructor(
             } else {
                 workingQueue = newQueue
             }
-            _playerUiState.value = _playerUiState.value.copy(queue = newQueue)
+            _playerUiState.value = _playerUiState.value.copy(queue = newQueue.toList())
 
             val mediaItems = newQueue.mapIndexed { index, track ->
                 createMediaItem(id = index, track = track)
@@ -479,7 +479,7 @@ class MediaControllerViewModel @Inject constructor(
             } else {
                 workingQueue = newQueue
             }
-            _playerUiState.value = _playerUiState.value.copy(queue = newQueue)
+            _playerUiState.value = _playerUiState.value.copy(queue = newQueue.toList())
 
             val newMediaItems = tracks.mapIndexed { index, track ->
                 createMediaItem(id = firstNewIndex + index, track = track)
