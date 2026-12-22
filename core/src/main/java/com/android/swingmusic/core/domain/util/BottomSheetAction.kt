@@ -12,4 +12,10 @@ sealed class BottomSheetAction {
     data object RemoveFromPlaylist : BottomSheetAction()
     data object RemoveFromQueue : BottomSheetAction()
     data class GotoFolder(val name: String, val path: String) : BottomSheetAction()
+    data object Download : BottomSheetAction()
+    /** Also cancels a download that hasn't finished. */
+    data object RemoveDownload : BottomSheetAction()
 }
+
+/** What a track's menu offers for downloading, given where its download stands. */
+enum class TrackDownloadOption { Download, CancelDownload, RemoveDownload }

@@ -1,0 +1,54 @@
+package com.android.swingmusic.downloads.domain
+
+import com.android.swingmusic.core.domain.model.Track
+
+/** Decisions about downloads, kept free of file, database and network work so they can be unit tested. */
+object DownloadBookkeeping {
+
+    /**
+     * Tracks to delete when a group holding [removedTrackHashes] goes: the ones no remaining
+     * group contains and that weren't also downloaded on their own.
+     */
+    fun tracksToDelete(
+        removedTrackHashes: List<String>,
+        remainingGroups: Collection<List<String>>,
+        pinned: Set<String>
+    ): List<String> {
+        val kept = remainingGroups.flatten().toSet() + pinned
+        return removedTrackHashes.distinct().filter { it !in kept }
+    }
+
+    /** Whether removing a track downloaded on its own should delete its file. */
+    fun deleteWhenUnpinned(trackHash: String, groups: Collection<List<String>>): Boolean =
+        groups.none { trackHash in it }
+
+    /** A new download starts for tracks never requested and for failed ones; anything else is left alone. */
+    fun needsStart(current: DownloadState?): Boolean =
+        current == null || current == DownloadState.FAILED
+
+    /** An album plays in disc and track order; every other group keeps the order it was saved in. */
+    fun ordered(tracks: List<Track>, group: DownloadGroup): List<Track> {
+        val members = group.trackHashes.toSet()
+        val items = tracks.filter { it.trackHash in members }
+        return when (group.kind) {
+            DownloadGroupKind.ALBUM -> items.sortedWith(compareBy({ it.disc }, { it.trackNumber }))
+            else -> {
+                val order = HashMap<String, Int>()
+                group.trackHashes.forEachIndexed { index, hash -> order.putIfAbsent(hash, index) }
+                items.sortedBy { order[it.trackHash] ?: 0 }
+            }
+        }
+    }
+
+    data class SyncDiff(val added: List<String>, val removed: List<String>)
+
+    /** What changed in a synced group: tracks the server now has that we don't, and the reverse. */
+    fun syncDiff(server: List<String>, local: List<String>): SyncDiff {
+        val serverSet = server.toSet()
+        val localSet = local.toSet()
+        return SyncDiff(
+            added = server.distinct().filter { it !in localSet },
+            removed = local.distinct().filter { it !in serverSet }
+        )
+    }
+}

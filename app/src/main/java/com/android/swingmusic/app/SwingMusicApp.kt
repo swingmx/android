@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.work.Configuration
 import com.android.swingmusic.auth.data.workmanager.TokenRefreshWorkerFactory
 import com.android.swingmusic.BuildConfig
+import com.android.swingmusic.downloads.domain.DownloadRepository
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
@@ -15,6 +16,10 @@ class SwingMusicApp : Application(), Configuration.Provider {
 
     @Inject
     lateinit var workerFactory: TokenRefreshWorkerFactory
+
+    // Created with the app so unfinished downloads resume and stale files are cleaned up.
+    @Inject
+    lateinit var downloadRepository: DownloadRepository
 
     override fun onCreate() {
         super.onCreate()

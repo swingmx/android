@@ -1,0 +1,38 @@
+package com.android.swingmusic.downloads.domain
+
+import com.android.swingmusic.core.domain.model.Track
+import kotlinx.coroutines.flow.Flow
+
+/** Downloads of the logged-in user on the current server. Everything is empty while logged out. */
+interface DownloadRepository {
+
+    /** Status by track hash, for every track that is downloaded or on its way. */
+    fun observeStatus(): Flow<Map<String, DownloadStatus>>
+
+    fun observeTracks(): Flow<List<DownloadedTrack>>
+
+    fun observeGroups(): Flow<List<DownloadGroup>>
+
+    /** Bytes used by finished downloads. */
+    fun observeTotalBytes(): Flow<Long>
+
+    /**
+     * Downloads [tracks]. With a [group] they belong to it (and the group's track list is replaced
+     * by them); without one each track is kept until removed on its own.
+     */
+    suspend fun download(tracks: List<Track>, group: DownloadGroup? = null)
+
+    /** Stops keeping [trackHash] on its own. Its file goes unless a downloaded group still contains it. */
+    suspend fun remove(trackHash: String)
+
+    /** Removes the group and every track of it that nothing else keeps. */
+    suspend fun removeGroup(groupId: String)
+
+    suspend fun removeAll()
+
+    suspend fun pauseAll()
+
+    suspend fun resumeAll()
+
+    suspend fun retryFailed()
+}

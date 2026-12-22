@@ -86,6 +86,9 @@ import com.android.swingmusic.core.domain.model.Genre
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.BottomSheetAction
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
@@ -138,6 +141,7 @@ fun AlbumWithInfo(
     onToggleTrackFavorite: (trackHash: String, isFavorite: Boolean) -> Unit,
     onGetSheetAction: (track: Track, sheetAction: BottomSheetAction) -> Unit,
     onGotoArtist: (hash: String) -> Unit,
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
 ) {
     val versionContainerColor = Color(0x26DACC32)
     val versionTextColor = Color(0xFFDACC32)
@@ -242,7 +246,11 @@ fun AlbumWithInfo(
                     isFavorite = track.isFavorite,
                     clickedTrack = track,
                     baseUrl = baseUrl,
-                    bottomSheetItems = trackMenuItems(track, hide = setOf(TrackMenuOption.GotoAlbum)),
+                    bottomSheetItems = trackMenuItems(
+                        track,
+                        hide = setOf(TrackMenuOption.GotoAlbum),
+                        download = downloadStatuses[track.trackHash].toMenuOption()
+                    ),
                     onHideBottomSheet = {
                         showTrackBottomSheet = it
                     },
@@ -647,6 +655,7 @@ fun AlbumWithInfo(
 @Composable
 fun AlbumWithInfoScreen(
     albumWithInfoViewModel: AlbumWithInfoViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
     mediaControllerViewModel: MediaControllerViewModel,
     navigator: CommonNavigator,
     albumHash: String,
@@ -663,6 +672,7 @@ fun AlbumWithInfoScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val searchOnBrandColours by albumWithInfoViewModel.searchOnBrandColours.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
 
     fun albumSource() = QueueSource.ALBUM(
         albumHash = albumHash,
@@ -853,8 +863,14 @@ fun AlbumWithInfoScreen(
                                     )
                                 )
                             },
+                            downloadStatuses = downloadStatuses,
                             onGetSheetAction = { track, sheetAction ->
                                 when (sheetAction) {
+                                    is BottomSheetAction.Download -> trackDownloadsViewModel.download(track)
+
+                                    is BottomSheetAction.RemoveDownload ->
+                                        trackDownloadsViewModel.remove(track.trackHash)
+
                                     is BottomSheetAction.GotoFolder -> {
                                         navigator.gotoSourceFolder(
                                             sheetAction.name,

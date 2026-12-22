@@ -3,16 +3,18 @@ package com.android.swingmusic.uicomponent.presentation.component
 import com.android.swingmusic.core.domain.model.BottomSheetItemModel
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.BottomSheetAction
+import com.android.swingmusic.core.domain.util.TrackDownloadOption
 import com.android.swingmusic.uicomponent.R
 
 enum class TrackMenuOption {
-    PlayNext, AddToQueue, AddToPlaylist, RemoveFromPlaylist, RemoveFromQueue, GotoAlbum, GotoArtist, GotoFolder
+    PlayNext, AddToQueue, AddToPlaylist, RemoveFromPlaylist, RemoveFromQueue, Download, GotoAlbum, GotoArtist, GotoFolder
 }
 
 /**
  * The items of a track's context menu, in the order used everywhere in the app:
  * queue actions, then add-to actions, then go-to actions.
  *
+ * [download] adds the download item that fits the track's download state; null leaves it out.
  * [hide] drops options that make no sense on the current screen (e.g. Go to Album on the
  * album's own page). [removeFromPlaylist] and [removeFromQueue] add the screen-specific items.
  */
@@ -22,6 +24,7 @@ fun trackMenuItems(
     removeFromPlaylist: Boolean = false,
     removeFromQueue: Boolean = false,
     gotoArtistEnabled: Boolean = true,
+    download: TrackDownloadOption? = null,
 ): List<BottomSheetItemModel> = buildList {
     fun item(
         option: TrackMenuOption,
@@ -42,6 +45,15 @@ fun trackMenuItems(
     }
     if (removeFromQueue) {
         item(TrackMenuOption.RemoveFromQueue, "Remove from Queue", R.drawable.playlist_remove, BottomSheetAction.RemoveFromQueue)
+    }
+    when (download) {
+        TrackDownloadOption.Download ->
+            item(TrackMenuOption.Download, "Download", R.drawable.arrow_downward, BottomSheetAction.Download)
+        TrackDownloadOption.CancelDownload ->
+            item(TrackMenuOption.Download, "Cancel Download", R.drawable.playlist_remove, BottomSheetAction.RemoveDownload)
+        TrackDownloadOption.RemoveDownload ->
+            item(TrackMenuOption.Download, "Remove Download", R.drawable.playlist_remove, BottomSheetAction.RemoveDownload)
+        null -> Unit
     }
     item(TrackMenuOption.GotoAlbum, "Go to Album", R.drawable.ic_album, BottomSheetAction.GotoAlbum)
     item(

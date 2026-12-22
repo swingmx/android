@@ -322,6 +322,7 @@ class MediaControllerViewModel @Inject constructor(
 
         return MediaItem.Builder()
             .setUri(uri)
+            .setCustomCacheKey(track.trackHash)
             .setMediaId(id.toString())
             .setMediaMetadata(mediaMetadata)
             .build()
