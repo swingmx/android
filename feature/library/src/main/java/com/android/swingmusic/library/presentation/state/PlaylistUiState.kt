@@ -12,6 +12,8 @@ internal data class PlaylistUiState(
     val playlist: Playlist? = null,
     val tracks: List<Track> = emptyList(),
     val isLoadingMoreTracks: Boolean = false,
+    /** True while every track is fetched for a download. */
+    val isPreparingDownload: Boolean = false,
 
     val showOptionsSheet: Boolean = false,
     val showRenameDialog: Boolean = false,

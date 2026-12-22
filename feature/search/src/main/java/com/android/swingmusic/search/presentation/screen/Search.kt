@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +76,10 @@ import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
@@ -85,6 +90,8 @@ import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TopSearchResultItem
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
@@ -121,6 +128,7 @@ private fun Search(
     onClickMoreVert: (track: Track) -> Unit,
     lazyColumnState: LazyListState = rememberLazyListState(),
     searchFieldFocus: FocusRequester = remember { FocusRequester() },
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
 ) {
     val clickInteractionSource = remember { MutableInteractionSource() }
 
@@ -354,6 +362,7 @@ private fun Search(
                                     showMenuIcon = true,
                                     playbackState = playbackState,
                                     isCurrentTrack = track.trackHash == playingTrackHash,
+                                    download = downloadStatuses[track.trackHash].toIndicator(),
                                     onClickTrackItem = {
                                         onClickTrackItem(
                                             topSearchTracks,
@@ -532,8 +541,11 @@ fun SearchScreen(
     mediaControllerViewModel: MediaControllerViewModel,
     navigator: CommonNavigator,
     tabReselect: TabReselect,
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val baseUrl by mediaControllerViewModel.baseUrl.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val listState = rememberLazyListState()
     val searchFieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -627,7 +639,10 @@ fun SearchScreen(
                         clickedTrack = track,
                         baseUrl = baseUrl ?: "",
                         currentArtisthash = null,
-                        bottomSheetItems = trackMenuItems(track),
+                        bottomSheetItems = trackMenuItems(
+                            track,
+                            download = downloadStatuses[track.trackHash].toMenuOption()
+                        ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
                         },
@@ -637,6 +652,12 @@ fun SearchScreen(
                                 return@CustomTrackBottomSheet
                             }
                             when (sheetAction) {
+                                is BottomSheetAction.Download ->
+                                    startDownload { trackDownloadsViewModel.download(sheetTrack) }
+
+                                is BottomSheetAction.RemoveDownload ->
+                                    trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
                                 is BottomSheetAction.GotoAlbum -> {
                                     navigator.gotoAlbumWithInfo(sheetTrack.albumHash)
                                 }
@@ -699,6 +720,7 @@ fun SearchScreen(
             }
 
             Search(
+                downloadStatuses = downloadStatuses,
                 lazyColumnState = listState,
                 searchFieldFocus = searchFieldFocus,
                 isLoading = searchUiState.isLoadingTopResult,
@@ -806,4 +828,11 @@ fun SearchScreen(
             )
         }
     }
+}
+
+internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
+    null -> DownloadIndicator.NotDownloaded
+    DownloadState.COMPLETED -> DownloadIndicator.Downloaded
+    DownloadState.FAILED -> DownloadIndicator.Failed
+    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
 }

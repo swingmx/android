@@ -83,6 +83,7 @@ import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -130,12 +131,18 @@ import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
 import com.android.swingmusic.core.domain.util.RepeatMode
 import com.android.swingmusic.core.domain.util.ShuffleMode
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.util.calculateCurrentOffsetForPage
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.util.rememberBlurhashPainter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
@@ -486,6 +493,9 @@ private fun AnimatedSheetContent(
     var showTrackMenu by remember { mutableStateOf(false) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
     val trackMenuSheetState = rememberModalBottomSheetState()
+    val trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel()
+    val downloadStatuses = trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val collapseSheet: () -> Unit = {
         coroutineScope.launch { bottomSheetState.bottomSheetState.partialExpand() }
     }
@@ -499,12 +509,15 @@ private fun AnimatedSheetContent(
             baseUrl = baseUrl,
             bottomSheetItems = trackMenuItems(
                 track,
-                hide = setOf(TrackMenuOption.PlayNext, TrackMenuOption.AddToQueue)
+                hide = setOf(TrackMenuOption.PlayNext, TrackMenuOption.AddToQueue),
+                download = downloadStatuses.value[track.trackHash].toMenuOption()
             ),
             onHideBottomSheet = { showTrackMenu = it },
             onClickSheetItem = { _, action ->
                 when (action) {
                     is BottomSheetAction.AddToPlaylist -> showAddToPlaylist = true
+                    is BottomSheetAction.Download -> startDownload { trackDownloadsViewModel.download(track) }
+                    is BottomSheetAction.RemoveDownload -> trackDownloadsViewModel.remove(track.trackHash)
                     is BottomSheetAction.GotoAlbum -> {
                         onGotoAlbum(track.albumHash)
                         collapseSheet()
@@ -1461,6 +1474,9 @@ private fun QueueSheetOverlay(
 
     // Bottom sheet state for track menu
     val sheetState = rememberModalBottomSheetState()
+    val trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel()
+    val downloadStatuses = trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     var showTrackBottomSheet by remember { mutableStateOf(false) }
     var clickedTrack: Track? by remember { mutableStateOf(null) }
     var clickedIndex: Int? by remember { mutableStateOf(null) }
@@ -1588,7 +1604,8 @@ private fun QueueSheetOverlay(
                 bottomSheetItems = trackMenuItems(
                     track,
                     hide = setOf(TrackMenuOption.AddToQueue),
-                    removeFromQueue = true
+                    removeFromQueue = true,
+                    download = downloadStatuses.value[track.trackHash].toMenuOption()
                 ),
                 onHideBottomSheet = { showTrackBottomSheet = it },
                 onClickSheetItem = { sheetTrack, sheetAction ->
@@ -1606,6 +1623,12 @@ private fun QueueSheetOverlay(
                             onGotoFolder(sheetAction.name, sheetAction.path)
                             onCloseSheets()
                         }
+
+                        is BottomSheetAction.Download ->
+                            startDownload { trackDownloadsViewModel.download(sheetTrack) }
+
+                        is BottomSheetAction.RemoveDownload ->
+                            trackDownloadsViewModel.remove(sheetTrack.trackHash)
 
                         is BottomSheetAction.PlayNext -> onPlayNext(sheetTrack)
                         is BottomSheetAction.RemoveFromQueue -> clickedIndex?.let(onRemoveQueueItem)
@@ -1879,6 +1902,7 @@ private fun QueueSheetOverlay(
                             isCurrentTrack = index == playingTrackIndex,
                             baseUrl = baseUrl,
                             showMenuIcon = true,
+                            download = downloadStatuses.value[track.trackHash].toIndicator(),
                             onClickTrackItem = { onClickQueueItem(index) },
                             onClickMoreVert = {},
                             onLongClickTrackItem = {
@@ -1907,4 +1931,11 @@ private fun QueueSheetOverlay(
             }
         }
     }
+}
+
+private fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
+    null -> DownloadIndicator.NotDownloaded
+    DownloadState.COMPLETED -> DownloadIndicator.Downloaded
+    DownloadState.FAILED -> DownloadIndicator.Failed
+    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
 }

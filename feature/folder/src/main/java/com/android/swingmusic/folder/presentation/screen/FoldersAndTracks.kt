@@ -67,6 +67,10 @@ import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.folder.presentation.event.FolderUiEvent
 import com.android.swingmusic.folder.presentation.model.FolderContentItem
 import com.android.swingmusic.folder.presentation.state.FoldersContentPagingState
@@ -75,6 +79,8 @@ import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
 import com.android.swingmusic.uicomponent.presentation.component.FolderItem
@@ -105,7 +111,8 @@ private fun FoldersAndTracks(
     isManualRefreshing: Boolean,
     onManualRefreshingChange: (Boolean) -> Unit,
     getSavedScroll: (path: String) -> Pair<Int, Int>?,
-    onSaveScroll: (path: String, index: Int, offset: Int) -> Unit
+    onSaveScroll: (path: String, index: Int, offset: Int) -> Unit,
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
 ) {
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
@@ -264,7 +271,11 @@ private fun FoldersAndTracks(
                                 clickedTrack = track,
                                 baseUrl = baseUrl,
                                 isFavorite = track.isFavorite,
-                                bottomSheetItems = trackMenuItems(track, hide = setOf(TrackMenuOption.GotoFolder)),
+                                bottomSheetItems = trackMenuItems(
+                                    track,
+                                    hide = setOf(TrackMenuOption.GotoFolder),
+                                    download = downloadStatuses[track.trackHash].toMenuOption()
+                                ),
                                 onHideBottomSheet = {
                                     showTrackBottomSheet = it
                                 },
@@ -366,6 +377,7 @@ private fun FoldersAndTracks(
                                             isCurrentTrack = track.trackHash == currentTrackHash,
                                             playbackState = playbackState,
                                             baseUrl = baseUrl,
+                                            download = downloadStatuses[track.trackHash].toIndicator(),
                                             onClickTrackItem = {
                                                 // Get all tracks for queue creation
                                                 val allTracks = (0 until pagingContent.itemCount)
@@ -550,8 +562,11 @@ fun FoldersAndTracksScreen(
     gotoFolderPath: String? = null,
     foldersViewModel: FoldersViewModel = hiltViewModel(),
     albumWithInfoViewModel: AlbumWithInfoViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val currentFolder by remember { foldersViewModel.currentFolder }
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
 
     val navPaths by remember { foldersViewModel.navPaths }
     val homeDir = remember { foldersViewModel.homeDir }
@@ -667,8 +682,15 @@ fun FoldersAndTracksScreen(
                     )
                 )
             },
+            downloadStatuses = downloadStatuses,
             onGetSheetAction = { track, sheetAction ->
                 when (sheetAction) {
+                    is BottomSheetAction.Download ->
+                        startDownload { trackDownloadsViewModel.download(track) }
+
+                    is BottomSheetAction.RemoveDownload ->
+                        trackDownloadsViewModel.remove(track.trackHash)
+
                     is BottomSheetAction.GotoAlbum -> {
                         albumWithInfoViewModel.onAlbumWithInfoUiEvent(
                             AlbumWithInfoUiEvent.OnLoadAlbumWithInfo(
@@ -715,4 +737,11 @@ fun FoldersAndTracksScreen(
             }
         )
     }
+}
+
+private fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
+    null -> DownloadIndicator.NotDownloaded
+    DownloadState.COMPLETED -> DownloadIndicator.Downloaded
+    DownloadState.FAILED -> DownloadIndicator.Failed
+    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
 }

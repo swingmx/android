@@ -63,6 +63,8 @@ fun TrackItem(
     onLongClickTrackItem: (() -> Unit)? = null,
     /** Replaces the ⋯ button, e.g. a drag handle in the queue. */
     trailingContent: (@Composable () -> Unit)? = null,
+    /** Shows a mark before the artists once downloaded, and a ring while downloading. */
+    download: DownloadIndicator? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
 
@@ -181,6 +183,10 @@ fun TrackItem(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (download is DownloadIndicator.Downloaded || download is DownloadIndicator.InProgress) {
+                            TrackDownloadMark(state = download, modifier = Modifier.padding(end = 4.dp))
+                        }
+
                         val artistsJoined = track.trackArtists.joinToString(", ") { it.name }
                         Text(
                             text = artistsJoined,
@@ -361,7 +367,8 @@ fun TrackItemPreview() {
                     track = shortTrack,
                     onClickTrackItem = { },
                     onClickMoreVert = { },
-                    baseUrl = ""
+                    baseUrl = "",
+                    download = DownloadIndicator.Downloaded
                 )
 
                 TrackItem(
@@ -381,7 +388,8 @@ fun TrackItemPreview() {
                     track = longTrack,
                     onClickTrackItem = { },
                     onClickMoreVert = { },
-                    baseUrl = ""
+                    baseUrl = "",
+                    download = DownloadIndicator.InProgress(.4F)
                 )
 
                 TrackItem(

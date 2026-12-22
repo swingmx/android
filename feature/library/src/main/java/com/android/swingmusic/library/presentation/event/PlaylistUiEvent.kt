@@ -12,6 +12,8 @@ internal sealed interface PlaylistUiEvent {
     data class OnToggleTrackFavourite(val trackHash: String, val isFavourite: Boolean) : PlaylistUiEvent
     data class OnRemoveTrack(val track: Track, val index: Int) : PlaylistUiEvent
 
+    data object OnDownloadClicked : PlaylistUiEvent
+
     data object OnMoreClicked : PlaylistUiEvent
     data object OnOptionsDismissed : PlaylistUiEvent
     data object OnRenameClicked : PlaylistUiEvent

@@ -51,6 +51,7 @@ internal class FavouriteTracksViewModel @Inject constructor(
             is FavouriteTracksUiEvent.OnTrackClicked -> playAll(event.index, shuffle = false)
             is FavouriteTracksUiEvent.OnUnfavouriteTrack -> unfavourite(event.track)
             FavouriteTracksUiEvent.OnUndoUnfavourite -> undo()
+            FavouriteTracksUiEvent.OnDownloadClicked -> download()
         }
     }
 
@@ -106,6 +107,35 @@ internal class FavouriteTracksViewModel @Inject constructor(
                 _uiEffect.trySend(
                     FavouriteTracksUiEffect.PlayTracks(tracks, startIndex.coerceIn(0, tracks.lastIndex), shuffle)
                 )
+            }
+        }
+    }
+
+    /**
+     * A download covers every favourite, so the ones not loaded yet are fetched first. Unlike
+     * playing, it doesn't settle for the loaded part when that fails: the download would look
+     * complete with tracks missing.
+     */
+    private fun download() {
+        val state = _uiState.value
+        if (state.isPreparingDownload || state.isLoadingTracks) return
+        if (state.endReached) {
+            if (state.tracks.isNotEmpty()) _uiEffect.trySend(FavouriteTracksUiEffect.DownloadTracks(state.tracks))
+            return
+        }
+        updateUiState { copy(isPreparingDownload = true) }
+        viewModelScope.launch {
+            val result = favouritesRepository.getTracks(start = 0, limit = ALL)
+            val tracks = (result as? Resource.Success)?.data?.items
+            updateUiState {
+                copy(isPreparingDownload = false, tracks = tracks ?: this.tracks, endReached = endReached || tracks != null)
+            }
+            if (tracks == null) {
+                _uiEffect.trySend(
+                    FavouriteTracksUiEffect.ShowSnackbar(result.message ?: "Couldn't load your favourite tracks")
+                )
+            } else if (tracks.isNotEmpty()) {
+                _uiEffect.trySend(FavouriteTracksUiEffect.DownloadTracks(tracks))
             }
         }
     }

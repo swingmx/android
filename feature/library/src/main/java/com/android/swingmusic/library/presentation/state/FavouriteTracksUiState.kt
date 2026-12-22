@@ -12,4 +12,6 @@ internal data class FavouriteTracksUiState(
     val total: Int? = null,
     val isLoadingMoreTracks: Boolean = false,
     val endReached: Boolean = false,
+    /** True while every favourite is fetched for a download. */
+    val isPreparingDownload: Boolean = false,
 )

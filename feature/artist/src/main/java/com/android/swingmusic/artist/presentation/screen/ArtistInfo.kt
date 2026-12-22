@@ -95,6 +95,10 @@ import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
 import com.android.swingmusic.playlist.domain.PlaylistTarget
 import com.android.swingmusic.playlist.presentation.screen.AddToPlaylistSheet
@@ -102,6 +106,7 @@ import com.android.swingmusic.playlist.presentation.screen.AddToCollectionSheet
 import com.android.swingmusic.playlist.domain.CollectionTarget
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
+import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
 import com.android.swingmusic.uicomponent.presentation.component.FavoriteAndMoreActions
 import com.android.swingmusic.uicomponent.presentation.component.ItemOptionsSheet
 import com.android.swingmusic.uicomponent.presentation.component.OptionsItemType
@@ -112,6 +117,7 @@ import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
 import com.android.swingmusic.uicomponent.presentation.component.ListeningStatsSection
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.PlayAndShuffleButtons
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
 import com.android.swingmusic.uicomponent.presentation.theme.SwingMusicTheme
@@ -146,7 +152,8 @@ private fun ArtistInfo(
     onClickSimilarArtist: (artistHash: String) -> Unit,
     onClickViewAll: (artistName: String, viewAllType: String, baseUrl: String) -> Unit,
     onGetSheetAction: (track: Track, sheetAction: BottomSheetAction) -> Unit,
-    onGotoArtist: (hash: String) -> Unit
+    onGotoArtist: (hash: String) -> Unit,
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
 ) {
     val clickInteractionSource = remember { MutableInteractionSource() }
     val sheetState = rememberModalBottomSheetState()
@@ -248,7 +255,8 @@ private fun ArtistInfo(
                     currentArtisthash = artistInfo.artist.artistHash,
                     bottomSheetItems = trackMenuItems(
                         track,
-                        gotoArtistEnabled = artistInfo.artist.artistHash != track.trackHash && track.trackArtists.size != 1
+                        gotoArtistEnabled = artistInfo.artist.artistHash != track.trackHash && track.trackArtists.size != 1,
+                        download = downloadStatuses[track.trackHash].toMenuOption()
                     ),
                     onHideBottomSheet = {
                         showTrackBottomSheet = it
@@ -466,6 +474,7 @@ private fun ArtistInfo(
                         baseUrl = baseUrl,
                         isCurrentTrack = track.trackHash == currentTrack?.trackHash,
                         playbackState = playbackState,
+                        download = downloadStatuses[track.trackHash].toIndicator(),
                         onClickTrackItem = {
                             onClickArtistTrack(
                                 artistInfo.tracks,
@@ -1017,8 +1026,11 @@ fun ArtistInfoScreen(
     artistHash: String,
     commonNavigator: CommonNavigator,
     artistInfoViewModel: ArtistInfoViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val baseUrl = mediaControllerViewModel.baseUrl
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val playerUiState by mediaControllerViewModel.playerUiState.collectAsState()
     val artistInfoState = artistInfoViewModel.artistInfoState.collectAsState()
     val similarArtists = if (artistInfoState.value.similarArtistsResource is Resource.Success)
@@ -1220,8 +1232,15 @@ fun ArtistInfoScreen(
                                     baseUrl = baseUrl
                                 )
                             },
+                            downloadStatuses = downloadStatuses,
                             onGetSheetAction = { track, sheetAction ->
                                 when (sheetAction) {
+                                    is BottomSheetAction.Download ->
+                                        startDownload { trackDownloadsViewModel.download(track) }
+
+                                    is BottomSheetAction.RemoveDownload ->
+                                        trackDownloadsViewModel.remove(track.trackHash)
+
                                     is BottomSheetAction.GotoAlbum -> {
                                         commonNavigator.gotoAlbumWithInfo(track.albumHash)
                                     }
@@ -1712,6 +1731,13 @@ private fun Int.artistAlbumsCountHelperText(): String {
         this == 1 -> "$this Album"
         else -> "$this Albums"
     }
+}
+
+internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
+    null -> DownloadIndicator.NotDownloaded
+    DownloadState.COMPLETED -> DownloadIndicator.Downloaded
+    DownloadState.FAILED -> DownloadIndicator.Failed
+    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
 }
 
 internal fun String.getFolderName(): String {

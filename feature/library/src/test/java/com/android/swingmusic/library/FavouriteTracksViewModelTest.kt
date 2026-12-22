@@ -1,12 +1,16 @@
 package com.android.swingmusic.library
 
 import com.android.swingmusic.core.data.util.Resource
+import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.library.domain.FavouritesPage
+import com.android.swingmusic.library.domain.FavouritesRepository
 import com.android.swingmusic.library.presentation.event.FavouriteTracksUiEffect
 import com.android.swingmusic.library.presentation.event.FavouriteTracksUiEvent
 import com.android.swingmusic.library.presentation.viewmodel.FavouriteTracksViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,5 +80,49 @@ class FavouriteTracksViewModelTest {
         val effect = viewModel.uiEffect.first() as FavouriteTracksUiEffect.PlayTracks
         assertEquals(listOf("a", "b", "c"), effect.tracks.map { it.trackHash })
         assertEquals(1, effect.startIndex)
+    }
+
+    @Test
+    fun `downloading hands over the loaded favourites when that is all of them`() = runTest {
+        val viewModel = viewModel(FakeFavouritesRepository())
+
+        viewModel.onEvent(FavouriteTracksUiEvent.OnDownloadClicked)
+
+        val effect = viewModel.uiEffect.first() as FavouriteTracksUiEffect.DownloadTracks
+        assertEquals(listOf("a", "b", "c"), effect.tracks.map { it.trackHash })
+    }
+
+    @Test
+    fun `downloading fetches the favourites that aren't loaded yet`() = runTest {
+        val all = MutableList(120) { track("t$it") }
+        val viewModel = viewModel(FakeFavouritesRepository(tracks = all))
+        assertEquals(50, viewModel.uiState.value.tracks.size)
+
+        viewModel.onEvent(FavouriteTracksUiEvent.OnDownloadClicked)
+
+        val effect = viewModel.uiEffect.first() as FavouriteTracksUiEffect.DownloadTracks
+        assertEquals(all.map { it.trackHash }, effect.tracks.map { it.trackHash })
+        assertEquals(120, viewModel.uiState.value.tracks.size)
+        assertTrue(viewModel.uiState.value.endReached)
+        assertFalse(viewModel.uiState.value.isPreparingDownload)
+    }
+
+    @Test
+    fun `a failed fetch downloads nothing rather than part of the favourites`() = runTest {
+        val favourites = FailingAfterFirstPage(FakeFavouritesRepository(tracks = MutableList(120) { track("t$it") }))
+        val viewModel = FavouriteTracksViewModel(FakeLibraryRepository(), favourites)
+
+        viewModel.onEvent(FavouriteTracksUiEvent.OnDownloadClicked)
+
+        assertEquals(FavouriteTracksUiEffect.ShowSnackbar("offline"), viewModel.uiEffect.first())
+        assertEquals(50, viewModel.uiState.value.tracks.size)
+        assertFalse(viewModel.uiState.value.isPreparingDownload)
+    }
+
+    private class FailingAfterFirstPage(private val delegate: FavouritesRepository) : FavouritesRepository by delegate {
+        private var calls = 0
+
+        override suspend fun getTracks(start: Int, limit: Int): Resource<FavouritesPage<Track>> =
+            if (calls++ == 0) delegate.getTracks(start, limit) else Resource.Error(message = "offline")
     }
 }

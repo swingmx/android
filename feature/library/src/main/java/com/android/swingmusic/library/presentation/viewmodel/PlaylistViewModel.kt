@@ -51,6 +51,7 @@ internal class PlaylistViewModel @Inject constructor(
             is PlaylistUiEvent.OnTrackClicked -> play(startIndex = event.index, shuffle = false)
             is PlaylistUiEvent.OnToggleTrackFavourite -> toggleTrackFavourite(event.trackHash, event.isFavourite)
             is PlaylistUiEvent.OnRemoveTrack -> removeTrack(event.track, event.index)
+            PlaylistUiEvent.OnDownloadClicked -> download()
 
             PlaylistUiEvent.OnMoreClicked -> updateUiState { copy(showOptionsSheet = true) }
             PlaylistUiEvent.OnOptionsDismissed -> updateUiState { copy(showOptionsSheet = false) }
@@ -139,6 +140,34 @@ internal class PlaylistViewModel @Inject constructor(
                 _uiEffect.trySend(
                     PlaylistUiEffect.PlayTracks(tracks, startIndex.coerceIn(0, tracks.lastIndex), shuffle)
                 )
+            }
+        }
+    }
+
+    /**
+     * A download covers the whole playlist, so tracks not loaded yet are fetched first. Unlike
+     * playing, it doesn't settle for the loaded part when that fails: the download would look
+     * complete with tracks missing.
+     */
+    private fun download() {
+        val state = _uiState.value
+        val playlist = state.playlist ?: return
+        if (state.isPreparingDownload) return
+        if (!state.hasMoreTracks) {
+            if (state.tracks.isNotEmpty()) _uiEffect.trySend(PlaylistUiEffect.DownloadTracks(state.tracks))
+            return
+        }
+        updateUiState { copy(isPreparingDownload = true) }
+        viewModelScope.launch {
+            val result = playlistRepository.getPlaylist(playlistId, start = 0, limit = playlist.trackCount)
+            val tracks = (result as? Resource.Success)?.data?.tracks
+            updateUiState { copy(isPreparingDownload = false, tracks = tracks ?: this.tracks) }
+            if (tracks == null) {
+                _uiEffect.trySend(
+                    PlaylistUiEffect.ShowSnackbar(result.message ?: "Couldn't load the playlist's tracks")
+                )
+            } else if (tracks.isNotEmpty()) {
+                _uiEffect.trySend(PlaylistUiEffect.DownloadTracks(tracks))
             }
         }
     }

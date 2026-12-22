@@ -11,4 +11,5 @@ internal sealed interface FavouriteTracksUiEvent {
     data class OnTrackClicked(val index: Int) : FavouriteTracksUiEvent
     data class OnUnfavouriteTrack(val track: Track) : FavouriteTracksUiEvent
     data object OnUndoUnfavourite : FavouriteTracksUiEvent
+    data object OnDownloadClicked : FavouriteTracksUiEvent
 }

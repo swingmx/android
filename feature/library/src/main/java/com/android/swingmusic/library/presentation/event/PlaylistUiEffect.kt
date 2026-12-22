@@ -7,4 +7,5 @@ internal sealed class PlaylistUiEffect {
     data object LaunchImagePicker : PlaylistUiEffect()
     data class ShowSnackbar(val message: String) : PlaylistUiEffect()
     data class PlayTracks(val tracks: List<Track>, val startIndex: Int, val shuffle: Boolean) : PlaylistUiEffect()
+    data class DownloadTracks(val tracks: List<Track>) : PlaylistUiEffect()
 }

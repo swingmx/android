@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +52,8 @@ import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.search.presentation.event.SearchUiEvent
@@ -59,6 +62,7 @@ import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
 import com.ramcosta.composedestinations.annotation.Destination
@@ -72,9 +76,12 @@ fun ViewAllSearchResults(
     viewAllType: String,
     navigator: CommonNavigator,
     mediaControllerViewModel: MediaControllerViewModel,
-    searchViewModel: SearchViewModel
+    searchViewModel: SearchViewModel,
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val searchState by searchViewModel.searchState.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val playerUiState by mediaControllerViewModel.playerUiState.collectAsState()
     val baseUrl by mediaControllerViewModel.baseUrl.collectAsState()
 
@@ -220,7 +227,10 @@ fun ViewAllSearchResults(
                         clickedTrack = track,
                         baseUrl = baseUrl ?: "",
                         currentArtisthash = null,
-                        bottomSheetItems = trackMenuItems(track),
+                        bottomSheetItems = trackMenuItems(
+                            track,
+                            download = downloadStatuses[track.trackHash].toMenuOption()
+                        ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
                         },
@@ -230,6 +240,12 @@ fun ViewAllSearchResults(
                                 return@CustomTrackBottomSheet
                             }
                             when (sheetAction) {
+                                is BottomSheetAction.Download ->
+                                    startDownload { trackDownloadsViewModel.download(sheetTrack) }
+
+                                is BottomSheetAction.RemoveDownload ->
+                                    trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
                                 is BottomSheetAction.GotoAlbum -> {
                                     navigator.gotoAlbumWithInfo(sheetTrack.albumHash)
                                 }
@@ -382,6 +398,7 @@ fun ViewAllSearchResults(
                                                         ?: ""),
                                             playbackState = playerUiState.playbackState,
                                             baseUrl = baseUrl ?: "",
+                                            download = downloadStatuses[track.trackHash].toIndicator(),
                                             onClickTrackItem = {
                                                 mediaControllerViewModel.onQueueEvent(
                                                     QueueEvent.RecreateQueue(
