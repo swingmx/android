@@ -68,14 +68,21 @@ fun NotEnoughStorageDialog(
     estimatedBytes: Long,
     freeBytes: Long,
     onDismiss: () -> Unit,
+    reserveBytes: Long = 500L * 1024 * 1024,
 ) {
     val context = LocalContext.current
     val needed = Formatter.formatShortFileSize(context, estimatedBytes)
     val free = Formatter.formatShortFileSize(context, freeBytes)
+    val reserve = Formatter.formatShortFileSize(context, reserveBytes)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = "Not enough storage") },
-        text = { Text(text = "This download needs about $needed and $free is free. Free up some space and try again.") },
+        text = {
+            Text(
+                text = "This download needs about $needed. Your phone has $free free, and downloads " +
+                    "always leave $reserve spare so the phone keeps working.\n\nFree up some space and try again."
+            )
+        },
         confirmButton = { TextButton(onClick = onDismiss) { Text(text = "OK") } }
     )
 }
