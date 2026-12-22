@@ -212,6 +212,12 @@ private fun FavouriteTracksScreenContent(
                 contentPadding = PaddingValues(bottom = 200.dp)
             ) {
                 item(key = "header") {
+                    if (uiState.isOfflineCopy) {
+                        OfflineCopyHint(
+                            onRetry = { onEvent(FavouriteTracksUiEvent.OnRetry) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
                     uiState.total?.let {
                         Text(
                             text = if (it == 1) "1 track" else "$it tracks",

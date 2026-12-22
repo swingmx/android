@@ -49,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -119,7 +120,8 @@ private fun PlaylistPage(
             id = DownloadGroup.playlistId(playlistId),
             kind = DownloadGroupKind.PLAYLIST,
             name = playlist.name,
-            image = playlist.images.firstOrNull() ?: uiState.tracks.firstOrNull()?.image.orEmpty()
+            image = playlist.images.firstOrNull() ?: uiState.tracks.firstOrNull()?.image.orEmpty(),
+            snapshot = uiState.snapshot
         )
     }
     val playerUiState by mediaControllerViewModel.playerUiState.collectAsStateWithLifecycle()
@@ -236,6 +238,8 @@ private fun PlaylistScreenContent(
                         PlaylistHeader(
                             playlist = playlist,
                             baseUrl = uiState.baseUrl,
+                            isOfflineCopy = uiState.isOfflineCopy,
+                            onRetry = { onEvent(PlaylistUiEvent.OnRetry) },
                             onPlay = { onEvent(PlaylistUiEvent.OnPlayClicked) },
                             onShuffle = { onEvent(PlaylistUiEvent.OnShuffleClicked) }
                         )
@@ -296,8 +300,10 @@ private fun PlaylistScreenContent(
                 actions = {
                     if (playlist != null) {
                         downloadButton()
-                        IconButton(onClick = { onEvent(PlaylistUiEvent.OnMoreClicked) }) {
-                            Icon(imageVector = Icons.Rounded.MoreHoriz, contentDescription = "Playlist options")
+                        if (!uiState.isOfflineCopy) {
+                            IconButton(onClick = { onEvent(PlaylistUiEvent.OnMoreClicked) }) {
+                                Icon(imageVector = Icons.Rounded.MoreHoriz, contentDescription = "Playlist options")
+                            }
                         }
                     }
                 }
@@ -319,11 +325,15 @@ private fun PlaylistScreenContent(
             onGotoFolder = onGotoFolder,
             onQueue = onQueueTrack,
             onMessage = onMessage,
-            onRemoveFromPlaylist = { onEvent(PlaylistUiEvent.OnRemoveTrack(track, index)) }
+            onRemoveFromPlaylist = if (uiState.isOfflineCopy) {
+                null
+            } else {
+                { onEvent(PlaylistUiEvent.OnRemoveTrack(track, index)) }
+            }
         )
     }
 
-    if (uiState.showOptionsSheet && uiState.playlist != null) {
+    if (uiState.showOptionsSheet && uiState.playlist != null && !uiState.isOfflineCopy) {
         PlaylistOptionsSheet(playlist = uiState.playlist, baseUrl = uiState.baseUrl, onEvent = onEvent)
     }
 
@@ -374,6 +384,8 @@ private fun PlaylistScreenContent(
 private fun PlaylistHeader(
     playlist: Playlist,
     baseUrl: String,
+    isOfflineCopy: Boolean,
+    onRetry: () -> Unit,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
 ) {
@@ -435,6 +447,10 @@ private fun PlaylistHeader(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75F)
                 )
+            }
+            if (isOfflineCopy) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OfflineCopyHint(onRetry = onRetry)
             }
             Spacer(modifier = Modifier.height(16.dp))
             PlayAndShuffleButtons(
@@ -523,4 +539,21 @@ private fun OptionRow(
         Spacer(modifier = Modifier.width(16.dp))
         Text(text = label, color = color)
     }
+}
+
+/** Marks a page shown from downloads because the server couldn't be reached; tapping it tries the server again. */
+@Composable
+internal fun OfflineCopyHint(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Text(
+        text = "Offline copy  •  Tap to retry",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .85F),
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .12F))
+            .clickable(onClick = onRetry)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    )
 }

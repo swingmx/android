@@ -9,6 +9,12 @@ data class AlbumWithInfoState(
     val reloadRequired: Boolean = true,
     val orderedTracks: List<Track> = emptyList(),
     val infoResource: Resource<AlbumInfoWithGroupedTracks> = Resource.Loading(),
+    /** True when the server couldn't be reached and the page shows what is downloaded. */
+    val isOfflineCopy: Boolean = false,
+    /** Saved with the album's download so the page can be shown offline. */
+    val snapshot: String? = null,
+    /** Every track of the downloaded album, finished or not, while [isOfflineCopy]. */
+    val offlineGroupTracks: List<Track> = emptyList(),
 )
 
 data class AlbumInfoWithGroupedTracks(

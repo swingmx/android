@@ -10,7 +10,18 @@ import com.android.swingmusic.album.presentation.event.AlbumWithInfoUiEvent
 import com.android.swingmusic.album.presentation.state.AlbumInfoWithGroupedTracks
 import com.android.swingmusic.album.presentation.state.AlbumWithInfoState
 import com.android.swingmusic.core.data.util.Resource
+import com.android.swingmusic.core.domain.model.AlbumInfo
 import com.android.swingmusic.core.domain.model.AlbumWithInfo
+import com.android.swingmusic.core.domain.model.Artist
+import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadGroupKind
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import timber.log.Timber
 import com.android.swingmusic.player.domain.repository.PlayerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +35,10 @@ class AlbumWithInfoViewModel @Inject constructor(
     private val albumRepository: AlbumRepository,
     private val playerRepository: PlayerRepository,
     private val appSettingsRepository: AppSettingsRepository,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
+
+    private val gson = Gson()
 
     /** Search On logos in brand colours instead of monochrome; switched by a hidden long press. */
     val searchOnBrandColours: StateFlow<Boolean> = appSettingsRepository.searchOnBrandColours
@@ -38,27 +52,18 @@ class AlbumWithInfoViewModel @Inject constructor(
         MutableStateFlow(AlbumWithInfoState())
     val albumWithInfoState: StateFlow<AlbumWithInfoState> get() = _albumWithInfoState
 
-    private fun updateAlbumInfoState(resource: Resource<AlbumWithInfo>) {
+    private suspend fun updateAlbumInfoState(albumHash: String, resource: Resource<AlbumWithInfo>) {
         when (resource) {
             is Resource.Success -> {
-                val groupedTracks = resource.data?.tracks
-                    ?.sortedBy { track -> track.trackNumber }
-                    ?.groupBy { track -> track.disc }
-                    ?.toSortedMap()
-
-                val orderedTracks = groupedTracks?.values?.flatten() ?: emptyList()
-
-                _albumWithInfoState.value = _albumWithInfoState.value.copy(
-                    reloadRequired = false,
-                    orderedTracks = orderedTracks,
-                    infoResource = Resource.Success(
-                        data = AlbumInfoWithGroupedTracks(
-                            albumInfo = resource.data?.albumInfo,
-                            groupedTracks = groupedTracks ?: emptyMap(),
-                            copyright = resource.data?.copyright ?: ""
-                        )
-                    )
+                val album = resource.data
+                val snapshot = album?.let { gson.toJson(it.copy(tracks = emptyList())) }
+                showAlbum(
+                    albumInfo = album?.albumInfo,
+                    tracks = album?.tracks.orEmpty(),
+                    copyright = album?.copyright ?: "",
+                    snapshot = snapshot
                 )
+                if (album != null) refreshDownloadedInfo(album.albumInfo, snapshot)
             }
 
             is Resource.Loading -> {
@@ -67,13 +72,120 @@ class AlbumWithInfoViewModel @Inject constructor(
             }
 
             else -> {
-                _albumWithInfoState.value =
-                    _albumWithInfoState.value.copy(
-                        infoResource = Resource.Error(
-                            message = resource.message!!
-                        )
+                val shownOffline = resource.message != AlbumRepository.ALBUM_NOT_FOUND && showOfflineCopy(albumHash)
+                if (!shownOffline) {
+                    _albumWithInfoState.value = _albumWithInfoState.value.copy(
+                        isOfflineCopy = false,
+                        infoResource = Resource.Error(message = resource.message ?: "Error loading album details")
                     )
+                }
             }
+        }
+    }
+
+    private fun showAlbum(
+        albumInfo: AlbumInfo?,
+        tracks: List<Track>,
+        copyright: String,
+        snapshot: String?,
+        offlineGroupTracks: List<Track>? = null,
+    ) {
+        val groupedTracks = tracks
+            .sortedBy { track -> track.trackNumber }
+            .groupBy { track -> track.disc }
+            .toSortedMap()
+
+        _albumWithInfoState.value = _albumWithInfoState.value.copy(
+            reloadRequired = offlineGroupTracks != null && _albumWithInfoState.value.reloadRequired,
+            orderedTracks = groupedTracks.values.flatten(),
+            isOfflineCopy = offlineGroupTracks != null,
+            snapshot = snapshot,
+            offlineGroupTracks = offlineGroupTracks.orEmpty(),
+            infoResource = Resource.Success(
+                data = AlbumInfoWithGroupedTracks(
+                    albumInfo = albumInfo,
+                    groupedTracks = groupedTracks,
+                    copyright = copyright
+                )
+            )
+        )
+    }
+
+    /** Shows the downloaded tracks of the album, if there are any, in place of a failed load. */
+    private suspend fun showOfflineCopy(albumHash: String): Boolean {
+        val group = downloadRepository.observeGroups().first()
+            .firstOrNull { it.id == DownloadGroup.albumId(albumHash) }
+        val members = group?.trackHashes.orEmpty().toSet()
+        val downloads = downloadRepository.observeTracks().first()
+        val tracks = downloads
+            .filter { it.state == DownloadState.COMPLETED }
+            .map { it.track }
+            .filter { it.albumHash == albumHash || it.trackHash in members }
+        if (tracks.isEmpty()) return false
+
+        val saved = group?.snapshot?.let { snapshot ->
+            runCatching {
+                gson.fromJson(snapshot, AlbumWithInfo::class.java).takeIf { it.albumInfo.albumHash == albumHash }
+            }.getOrNull()
+        }
+        showAlbum(
+            albumInfo = saved?.albumInfo ?: tracks.minimalAlbumInfo(albumHash),
+            tracks = tracks,
+            copyright = saved?.copyright ?: "",
+            snapshot = group?.snapshot,
+            offlineGroupTracks = downloads.map { it.track }.filter { it.trackHash in members }
+        )
+        return true
+    }
+
+    private fun List<Track>.minimalAlbumInfo(albumHash: String): AlbumInfo {
+        val first = first()
+        return AlbumInfo(
+            albumArtists = first.albumTrackArtists.map { artist ->
+                Artist(
+                    artistHash = artist.artistHash, colors = emptyList(), createdDate = 0.0,
+                    helpText = "", image = artist.image, name = artist.name
+                )
+            },
+            albumHash = albumHash,
+            artistHashes = first.albumTrackArtists.map { it.artistHash },
+            baseTitle = first.album,
+            color = "",
+            createdDate = 0,
+            date = 0,
+            duration = sumOf { it.duration },
+            favUserIds = emptyList(),
+            genreHashes = "",
+            genres = emptyList(),
+            id = 0,
+            image = first.image,
+            isFavorite = false,
+            lastPlayed = 0,
+            ogTitle = first.album,
+            playCount = 0,
+            playDuration = 0,
+            title = first.album,
+            trackCount = size,
+            type = "album",
+            versions = emptyList()
+        )
+    }
+
+    private suspend fun refreshDownloadedInfo(albumInfo: AlbumInfo, snapshot: String?) {
+        try {
+            downloadRepository.updateGroupInfo(
+                DownloadGroup(
+                    id = DownloadGroup.albumId(albumInfo.albumHash),
+                    kind = DownloadGroupKind.ALBUM,
+                    name = albumInfo.title,
+                    image = albumInfo.image,
+                    snapshot = snapshot
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag("AlbumWithInfoViewModel").e(e)
         }
     }
 
@@ -265,17 +377,17 @@ class AlbumWithInfoViewModel @Inject constructor(
 
                     val result = albumRepository.getAlbumWithInfo(event.albumHash)
                     result.collectLatest {
-                        updateAlbumInfoState(it)
+                        updateAlbumInfoState(event.albumHash, it)
                     }
                 }
             }
 
             is AlbumWithInfoUiEvent.OnRefreshAlbumInfo -> {
                 viewModelScope.launch {
-                    val result =
-                        albumRepository.getAlbumWithInfo(_albumWithInfoState.value.albumHash ?: "")
+                    val albumHash = _albumWithInfoState.value.albumHash ?: ""
+                    val result = albumRepository.getAlbumWithInfo(albumHash)
                     result.collectLatest {
-                        updateAlbumInfoState(it)
+                        updateAlbumInfoState(albumHash, it)
                     }
                 }
             }

@@ -155,6 +155,7 @@ fun AlbumWithInfo(
     onGotoArtist: (hash: String) -> Unit,
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
     downloadButton: @Composable () -> Unit = {},
+    isOfflineCopy: Boolean = false,
 ) {
     val versionContainerColor = Color(0x26DACC32)
     val versionTextColor = Color(0xFFDACC32)
@@ -180,7 +181,7 @@ fun AlbumWithInfo(
     }
 
     Scaffold {
-        if (showOptionsSheet) {
+        if (showOptionsSheet && !isOfflineCopy) {
             val artistNames = albumInfo.albumArtists.joinToString(", ") { it.name }
             ItemOptionsSheet(
                 type = OptionsItemType.ALBUM,
@@ -199,7 +200,7 @@ fun AlbumWithInfo(
             )
         }
 
-        if (showAddToCollectionSheet) {
+        if (showAddToCollectionSheet && !isOfflineCopy) {
             AddToCollectionSheet(
                 target = CollectionTarget(
                     type = CollectionTarget.Type.ALBUM,
@@ -212,7 +213,7 @@ fun AlbumWithInfo(
             )
         }
 
-        if (showAddToPlaylistSheet) {
+        if (showAddToPlaylistSheet && !isOfflineCopy) {
             AddToPlaylistSheet(
                 target = PlaylistTarget(
                     type = PlaylistTarget.Type.ALBUM,
@@ -261,7 +262,11 @@ fun AlbumWithInfo(
                     baseUrl = baseUrl,
                     bottomSheetItems = trackMenuItems(
                         track,
-                        hide = setOf(TrackMenuOption.GotoAlbum),
+                        hide = if (isOfflineCopy) {
+                            setOf(TrackMenuOption.GotoAlbum, TrackMenuOption.AddToPlaylist)
+                        } else {
+                            setOf(TrackMenuOption.GotoAlbum)
+                        },
                         download = downloadStatuses[track.trackHash].toMenuOption()
                     ),
                     onHideBottomSheet = {
@@ -426,19 +431,27 @@ fun AlbumWithInfo(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                item {
-                                    Text(
-                                        text = albumInfo.date.formatDate("yyyy"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75F),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                if (isOfflineCopy) {
+                                    item {
+                                        OfflineCopyHint(modifier = Modifier.padding(end = 12.dp))
+                                    }
                                 }
 
-                                item {
-                                    Spacer(modifier = Modifier.width(12.dp))
+                                if (albumInfo.date > 0) {
+                                    item {
+                                        Text(
+                                            text = albumInfo.date.formatDate("yyyy"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75F),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    item {
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                    }
                                 }
 
                                 items(albumInfo.versions) { version ->
@@ -581,24 +594,26 @@ fun AlbumWithInfo(
                                     modifier = Modifier.padding(horizontal = 20.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = albumInfo.date.formatDate("MMMM d, yyyy")
-                                            .uppercase(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(horizontal = 12.dp)
-                                            .size(4.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                MaterialTheme.colorScheme.onSurface.copy(alpha = .75F)
-                                            )
-                                    )
+                                    if (albumInfo.date > 0) {
+                                        Text(
+                                            text = albumInfo.date.formatDate("MMMM d, yyyy")
+                                                .uppercase(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp)
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = .75F)
+                                                )
+                                        )
+                                    }
                                     Text(
                                         text = albumInfo.trackCount.formattedTrackCount()
                                             .uppercase(),
@@ -651,13 +666,15 @@ fun AlbumWithInfo(
                 onBack = onClickBack,
                 actions = {
                     downloadButton()
-                    FavoriteAndMoreActions(
-                        isFavorite = albumInfo.isFavorite,
-                        onToggleFavorite = {
-                            onToggleAlbumFavorite(albumInfo.isFavorite, albumInfo.albumHash)
-                        },
-                        onClickMore = { showOptionsSheet = true }
-                    )
+                    if (!isOfflineCopy) {
+                        FavoriteAndMoreActions(
+                            isFavorite = albumInfo.isFavorite,
+                            onToggleFavorite = {
+                                onToggleAlbumFavorite(albumInfo.isFavorite, albumInfo.albumHash)
+                            },
+                            onClickMore = { showOptionsSheet = true }
+                        )
+                    }
                 }
             )
         }
@@ -879,16 +896,24 @@ fun AlbumWithInfoScreen(
                                     )
                                 )
                             },
+                            isOfflineCopy = albumWithInfoState.isOfflineCopy,
                             downloadStatuses = downloadStatuses,
                             downloadButton = {
                                 val albumInfo = albumWithInfoState.infoResource.data?.albumInfo
-                                val tracks = albumWithInfoState.orderedTracks
+                                // Offline only the tracks already saved with the album are known, so
+                                // those are handed over and an album never downloaded gets no button.
+                                val tracks = if (albumWithInfoState.isOfflineCopy) {
+                                    albumWithInfoState.offlineGroupTracks
+                                } else {
+                                    albumWithInfoState.orderedTracks
+                                }
                                 if (albumInfo != null && tracks.isNotEmpty()) {
                                     val group = DownloadGroup(
                                         id = DownloadGroup.albumId(albumHash),
                                         kind = DownloadGroupKind.ALBUM,
                                         name = albumInfo.title,
-                                        image = albumInfo.image
+                                        image = albumInfo.image,
+                                        snapshot = albumWithInfoState.snapshot
                                     )
                                     AlbumDownloadButton(
                                         group = group,
@@ -960,11 +985,15 @@ fun AlbumWithInfoScreen(
                                 navigator.gotoArtistInfo(artistHash = hash)
                             },
                             onToggleTrackFavorite = { trackHash, isFavorite ->
-                                albumWithInfoViewModel.onAlbumWithInfoUiEvent(
-                                    AlbumWithInfoUiEvent.OnToggleAlbumTrackFavorite(
-                                        trackHash, isFavorite,
+                                if (albumWithInfoState.isOfflineCopy) {
+                                    showQueueSnackbar("Favourites can't be changed offline")
+                                } else {
+                                    albumWithInfoViewModel.onAlbumWithInfoUiEvent(
+                                        AlbumWithInfoUiEvent.OnToggleAlbumTrackFavorite(
+                                            trackHash, isFavorite,
+                                        )
                                     )
-                                )
+                                }
                             }
                         )
                     }
@@ -972,6 +1001,23 @@ fun AlbumWithInfoScreen(
             }
         }
     }
+}
+
+@Composable
+private fun OfflineCopyHint(modifier: Modifier = Modifier) {
+    Text(
+        modifier = modifier
+            .clip(RoundedCornerShape(14))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .12F))
+            .padding(horizontal = 5.dp, vertical = 4.dp),
+        text = "OFFLINE COPY",
+        maxLines = 1,
+        fontWeight = FontWeight.SemiBold,
+        style = TextStyle(
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .85F)
+        )
+    )
 }
 
 @Composable

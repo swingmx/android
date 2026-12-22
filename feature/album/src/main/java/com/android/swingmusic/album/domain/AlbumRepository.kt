@@ -16,4 +16,9 @@ interface AlbumRepository {
     suspend fun addAlbumToFavorite(albumHash: String): Flow<Resource<Boolean>>
 
     suspend fun removeAlbumFromFavorite(albumHash: String): Flow<Resource<Boolean>>
+
+    companion object {
+        /** The error message of [getAlbumWithInfo] when the server says the album doesn't exist. */
+        const val ALBUM_NOT_FOUND = "Album not found"
+    }
 }
