@@ -314,6 +314,7 @@ class MediaControllerViewModel @Inject constructor(
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createMediaItem(id: Int, track: Track): MediaItem {
         val encodedFilePath = Uri.encode(track.filepath)
         val uriString = "${_baseUrl.value}file/${track.trackHash}/legacy?filepath=$encodedFilePath"
