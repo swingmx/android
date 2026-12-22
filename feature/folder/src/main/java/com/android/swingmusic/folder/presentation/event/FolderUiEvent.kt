@@ -14,4 +14,6 @@ interface FolderUiEvent {
     data class OnPullToRefresh(val folder: Folder) : FolderUiEvent
 
     data class ToggleTrackFavorite(val trackHash: String, val isFavorite: Boolean) : FolderUiEvent
+
+    data class OnDownloadClicked(val folder: Folder) : FolderUiEvent
 }

@@ -11,16 +11,24 @@ import com.android.swingmusic.auth.domain.repository.AuthRepository
 import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.Folder
 import com.android.swingmusic.core.domain.model.FoldersAndTracks
+import com.android.swingmusic.core.domain.model.FoldersAndTracksRequest
+import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadGroupKind
 import com.android.swingmusic.folder.domain.FolderRepository
+import com.android.swingmusic.folder.presentation.event.FolderUiEffect
 import com.android.swingmusic.folder.presentation.event.FolderUiEvent
 import com.android.swingmusic.folder.presentation.model.FolderContentItem
 import com.android.swingmusic.folder.presentation.state.FoldersAndTracksState
 import com.android.swingmusic.folder.presentation.state.FoldersContentPagingState
 import com.android.swingmusic.player.domain.repository.PlayerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -74,6 +82,14 @@ class FoldersViewModel @Inject constructor(
         mutableMapOf<String, kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<FolderContentItem>>>()
 
     private val folderScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
+
+    private val _uiEffect = Channel<FolderUiEffect>(capacity = Channel.UNLIMITED)
+    val uiEffect = _uiEffect.receiveAsFlow()
+
+    private var _preparingDownloadPath: MutableState<String?> = mutableStateOf(null)
+
+    /** The folder whose complete track list is being fetched for a download, if any. */
+    val preparingDownloadPath: State<String?> = _preparingDownloadPath
 
     private fun normalizeFolderPath(path: String): String = path.trimEnd('/')
 
@@ -290,6 +306,33 @@ class FoldersViewModel @Inject constructor(
             is FolderUiEvent.ToggleTrackFavorite -> {
                 toggleTrackFavorite(event.trackHash, event.isFavorite)
             }
+
+            is FolderUiEvent.OnDownloadClicked -> download(event.folder)
+        }
+    }
+
+    private fun download(folder: Folder) {
+        if (_preparingDownloadPath.value != null) return
+        _preparingDownloadPath.value = folder.path
+        viewModelScope.launch {
+            val tracks = fetchAllFolderTracks { start, limit ->
+                val request = FoldersAndTracksRequest(
+                    folder = folder.path,
+                    tracksOnly = true,
+                    limit = limit,
+                    start = start
+                )
+                val result = folderRepository.getFoldersAndTracks(request).first { it !is Resource.Loading }
+                (result as? Resource.Success)?.data?.tracks
+            }
+            _preparingDownloadPath.value = null
+            _uiEffect.trySend(
+                when {
+                    tracks == null -> FolderUiEffect.ShowMessage("Couldn't load this folder's tracks")
+                    tracks.isEmpty() -> FolderUiEffect.ShowMessage("This folder has no tracks to download")
+                    else -> FolderUiEffect.DownloadTracks(tracks, folderDownloadGroup(folder, tracks))
+                }
+            )
         }
     }
 
@@ -325,5 +368,35 @@ class FoldersViewModel @Inject constructor(
                 }
             }
         }
+    }
+}
+
+/** The id a folder is downloaded under, the same with or without a trailing slash on its path. */
+internal fun folderDownloadGroupId(path: String): String = DownloadGroup.folderId(path.trimEnd('/'))
+
+internal fun folderDownloadGroup(folder: Folder, tracks: List<Track>) = DownloadGroup(
+    id = folderDownloadGroupId(folder.path),
+    kind = DownloadGroupKind.FOLDER,
+    name = folder.name.ifBlank { folder.path.trimEnd('/').substringAfterLast('/') },
+    image = tracks.firstOrNull()?.image.orEmpty()
+)
+
+/**
+ * Every track directly in a folder, fetched a page at a time with [fetchPage], which returns null
+ * when a page can't be loaded. The result is null when any page failed.
+ */
+internal suspend fun fetchAllFolderTracks(
+    pageSize: Int = 100,
+    fetchPage: suspend (start: Int, limit: Int) -> List<Track>?
+): List<Track>? {
+    val tracks = LinkedHashMap<String, Track>()
+    var start = 0
+    while (true) {
+        val page = fetchPage(start, pageSize) ?: return null
+        val known = tracks.size
+        page.forEach { tracks.putIfAbsent(it.trackHash, it) }
+        // An empty page ends the folder; a page of nothing new means the server ignored the offset
+        if (page.isEmpty() || tracks.size == known) return tracks.values.toList()
+        start += page.size
     }
 }

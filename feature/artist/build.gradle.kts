@@ -92,6 +92,13 @@ dependencies {
 
     // Coil Image Loader
     implementation(libs.coil.compose)
+
+    // Gson
+    implementation(libs.gson)
+
+    // Tests
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 kotlin {

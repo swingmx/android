@@ -1,6 +1,7 @@
 package com.android.swingmusic.folder.presentation.screen
 
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -67,19 +68,29 @@ import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadGroupStatus
 import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
 import com.android.swingmusic.downloads.domain.DownloadStatus
 import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.groupDownloadStatus
 import com.android.swingmusic.downloads.presentation.toMenuOption
+import com.android.swingmusic.folder.presentation.event.FolderUiEffect
 import com.android.swingmusic.folder.presentation.event.FolderUiEvent
 import com.android.swingmusic.folder.presentation.model.FolderContentItem
 import com.android.swingmusic.folder.presentation.state.FoldersContentPagingState
 import com.android.swingmusic.folder.presentation.viewmodel.FoldersViewModel
+import com.android.swingmusic.folder.presentation.viewmodel.folderDownloadGroupId
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
 import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
+import com.android.swingmusic.uicomponent.presentation.component.GroupDownloadButton
+import com.android.swingmusic.uicomponent.presentation.component.LargeDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.MobileDataDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.NotEnoughStorageDialog
 import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
@@ -87,6 +98,7 @@ import com.android.swingmusic.uicomponent.presentation.component.FolderItem
 import com.android.swingmusic.uicomponent.presentation.component.PathIndicatorItem
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
 import com.android.swingmusic.uicomponent.presentation.theme.SwingMusicTheme
+import com.android.swingmusic.uicomponent.presentation.util.ObserverAsEvent
 import com.ramcosta.composedestinations.annotation.Destination
 import java.util.Locale
 
@@ -113,6 +125,7 @@ private fun FoldersAndTracks(
     getSavedScroll: (path: String) -> Pair<Int, Int>?,
     onSaveScroll: (path: String, index: Int, offset: Int) -> Unit,
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
+    downloadButton: @Composable RowScope.(hasTracks: Boolean) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
@@ -210,7 +223,9 @@ private fun FoldersAndTracks(
                     // Same as system back: up a folder, or off the screen at the top
                     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                     Row(
-                        modifier = Modifier.padding(top = 8.dp, start = 4.dp, bottom = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, start = 4.dp, end = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { backDispatcher?.onBackPressed() }) {
@@ -222,6 +237,10 @@ private fun FoldersAndTracks(
                         Text(
                             text = "Folders",
                             style = MaterialTheme.typography.headlineMedium
+                        )
+                        Spacer(modifier = Modifier.weight(1F))
+                        downloadButton(
+                            pagingContent.itemSnapshotList.items.any { it is FolderContentItem.TrackItem }
                         )
                     }
                 }
@@ -567,6 +586,19 @@ fun FoldersAndTracksScreen(
     val currentFolder by remember { foldersViewModel.currentFolder }
     val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
     val startDownload = rememberDownloadStarter()
+    val downloadGroups by trackDownloadsViewModel.groups.collectAsState()
+    val preparingDownloadPath by remember { foldersViewModel.preparingDownloadPath }
+    val context = LocalContext.current
+
+    ObserverAsEvent(foldersViewModel.uiEffect) { effect ->
+        when (effect) {
+            is FolderUiEffect.DownloadTracks ->
+                trackDownloadsViewModel.requestGroupDownload(effect.tracks, effect.group)
+
+            is FolderUiEffect.ShowMessage ->
+                Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val navPaths by remember { foldersViewModel.navPaths }
     val homeDir = remember { foldersViewModel.homeDir }
@@ -683,6 +715,22 @@ fun FoldersAndTracksScreen(
                 )
             },
             downloadStatuses = downloadStatuses,
+            downloadButton = { hasTracks ->
+                val groupId = folderDownloadGroupId(currentFolder.path)
+                if (hasTracks || groupId in downloadGroups) {
+                    FolderDownloadButton(
+                        groupId = groupId,
+                        name = currentFolder.name,
+                        preparing = preparingDownloadPath == currentFolder.path,
+                        groups = downloadGroups,
+                        statuses = downloadStatuses,
+                        viewModel = trackDownloadsViewModel,
+                        onDownload = {
+                            foldersViewModel.onFolderUiEvent(FolderUiEvent.OnDownloadClicked(currentFolder))
+                        }
+                    )
+                }
+            },
             onGetSheetAction = { track, sheetAction ->
                 when (sheetAction) {
                     is BottomSheetAction.Download ->
@@ -744,4 +792,58 @@ private fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
     DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
+}
+
+@Composable
+private fun FolderDownloadButton(
+    groupId: String,
+    name: String,
+    preparing: Boolean,
+    groups: Map<String, DownloadGroup>,
+    statuses: Map<String, DownloadStatus>,
+    viewModel: TrackDownloadsViewModel,
+    onDownload: () -> Unit,
+) {
+    val prompt by viewModel.groupDownloadPrompt.collectAsState()
+
+    GroupDownloadButton(
+        state = if (preparing) {
+            DownloadIndicator.InProgress(null)
+        } else {
+            groupDownloadStatus(groupId, groups, statuses).toIndicator()
+        },
+        name = name,
+        onDownload = onDownload,
+        onRemove = { viewModel.removeGroup(groupId) },
+        enabled = !preparing
+    )
+
+    when (val current = prompt) {
+        is GroupDownloadPrompt.LargeDownload -> LargeDownloadDialog(
+            trackCount = current.trackCount,
+            estimatedBytes = current.estimatedBytes,
+            onConfirm = viewModel::confirmGroupDownloadPrompt,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        GroupDownloadPrompt.MobileData -> MobileDataDownloadDialog(
+            onConfirm = viewModel::confirmGroupDownloadPrompt,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        is GroupDownloadPrompt.NotEnoughStorage -> NotEnoughStorageDialog(
+            estimatedBytes = current.estimatedBytes,
+            freeBytes = current.freeBytes,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        null -> Unit
+    }
+}
+
+private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
+    DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
+    is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
+    is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }

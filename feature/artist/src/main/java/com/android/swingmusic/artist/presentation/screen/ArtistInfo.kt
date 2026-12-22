@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.android.swingmusic.artist.presentation.event.ArtistInfoUiEffect
 import com.android.swingmusic.artist.presentation.event.ArtistInfoUiEvent
 import com.android.swingmusic.artist.presentation.viewmodel.ArtistInfoViewModel
 import com.android.swingmusic.common.presentation.navigator.CommonNavigator
@@ -95,9 +96,13 @@ import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadGroupStatus
 import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
 import com.android.swingmusic.downloads.domain.DownloadStatus
 import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.groupDownloadStatus
 import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
 import com.android.swingmusic.playlist.domain.PlaylistTarget
@@ -108,6 +113,10 @@ import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
 import com.android.swingmusic.uicomponent.presentation.component.FavoriteAndMoreActions
+import com.android.swingmusic.uicomponent.presentation.component.GroupDownloadButton
+import com.android.swingmusic.uicomponent.presentation.component.LargeDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.MobileDataDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.NotEnoughStorageDialog
 import com.android.swingmusic.uicomponent.presentation.component.ItemOptionsSheet
 import com.android.swingmusic.uicomponent.presentation.component.OptionsItemType
 import com.android.swingmusic.uicomponent.presentation.component.ScrimTopBar
@@ -122,6 +131,7 @@ import com.android.swingmusic.uicomponent.presentation.component.PlayAndShuffleB
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
 import com.android.swingmusic.uicomponent.presentation.theme.SwingMusicTheme
 import com.android.swingmusic.uicomponent.presentation.util.BlurTransformation
+import com.android.swingmusic.uicomponent.presentation.util.ObserverAsEvent
 import com.android.swingmusic.uicomponent.presentation.util.Screen
 import com.android.swingmusic.uicomponent.presentation.util.formattedAlbumDuration
 import com.ramcosta.composedestinations.annotation.Destination
@@ -154,6 +164,7 @@ private fun ArtistInfo(
     onGetSheetAction: (track: Track, sheetAction: BottomSheetAction) -> Unit,
     onGotoArtist: (hash: String) -> Unit,
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
+    downloadButton: @Composable () -> Unit = {},
 ) {
     val clickInteractionSource = remember { MutableInteractionSource() }
     val sheetState = rememberModalBottomSheetState()
@@ -896,6 +907,7 @@ private fun ArtistInfo(
                 listState = listState,
                 onBack = onClickBack,
                 actions = {
+                    downloadButton()
                     FavoriteAndMoreActions(
                         isFavorite = artistInfo.artist.isFavorite,
                         onToggleFavorite = {
@@ -1043,6 +1055,19 @@ fun ArtistInfoScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val searchOnBrandColours by artistInfoViewModel.searchOnBrandColours.collectAsState()
+
+    ObserverAsEvent(artistInfoViewModel.uiEffect) { effect ->
+        when (effect) {
+            is ArtistInfoUiEffect.DownloadTracks ->
+                trackDownloadsViewModel.requestGroupDownload(effect.tracks, effect.group)
+
+            is ArtistInfoUiEffect.ShowSnackbar -> scope.launch {
+                snackbarHostState.showSnackbar(effect.message)
+            }
+
+            ArtistInfoUiEffect.NavigateBack -> commonNavigator.navigateBack()
+        }
+    }
 
     fun artistSource() = QueueSource.ARTIST(
         artistHash = artistInfoState.value.infoResource.data?.artist?.artistHash ?: "",
@@ -1233,6 +1258,18 @@ fun ArtistInfoScreen(
                                 )
                             },
                             downloadStatuses = downloadStatuses,
+                            downloadButton = {
+                                ArtistDownloadButton(
+                                    groupId = DownloadGroup.artistId(res.data!!.artist.artistHash),
+                                    name = res.data!!.artist.name,
+                                    preparing = artistInfoState.value.isPreparingDownload,
+                                    statuses = downloadStatuses,
+                                    viewModel = trackDownloadsViewModel,
+                                    onDownload = {
+                                        artistInfoViewModel.onArtistInfoUiEvent(ArtistInfoUiEvent.OnDownloadClicked)
+                                    }
+                                )
+                            },
                             onGetSheetAction = { track, sheetAction ->
                                 when (sheetAction) {
                                     is BottomSheetAction.Download ->
@@ -1717,6 +1754,60 @@ fun ArtistInfoPreview() {
             onToggleTrackFavorite = { _, _ -> }
         )
     }
+}
+
+@Composable
+private fun ArtistDownloadButton(
+    groupId: String,
+    name: String,
+    preparing: Boolean,
+    statuses: Map<String, DownloadStatus>,
+    viewModel: TrackDownloadsViewModel,
+    onDownload: () -> Unit,
+) {
+    val groups by viewModel.groups.collectAsState()
+    val prompt by viewModel.groupDownloadPrompt.collectAsState()
+
+    GroupDownloadButton(
+        state = if (preparing) {
+            DownloadIndicator.InProgress(null)
+        } else {
+            groupDownloadStatus(groupId, groups, statuses).toIndicator()
+        },
+        name = name,
+        onDownload = onDownload,
+        onRemove = { viewModel.removeGroup(groupId) },
+        enabled = !preparing
+    )
+
+    when (val current = prompt) {
+        is GroupDownloadPrompt.LargeDownload -> LargeDownloadDialog(
+            trackCount = current.trackCount,
+            estimatedBytes = current.estimatedBytes,
+            onConfirm = viewModel::confirmGroupDownloadPrompt,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        GroupDownloadPrompt.MobileData -> MobileDataDownloadDialog(
+            onConfirm = viewModel::confirmGroupDownloadPrompt,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        is GroupDownloadPrompt.NotEnoughStorage -> NotEnoughStorageDialog(
+            estimatedBytes = current.estimatedBytes,
+            freeBytes = current.freeBytes,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        null -> Unit
+    }
+}
+
+private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
+    DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
+    is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
+    is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }
 
 private fun Int.artistTracksCountHelperText(): String {

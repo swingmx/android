@@ -22,6 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,11 +44,14 @@ import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +70,7 @@ import com.android.swingmusic.core.domain.model.Playlist
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.PlaybackState
+import com.android.swingmusic.downloads.domain.DownloadGroupStatus
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.Artwork
 import com.android.swingmusic.uicomponent.presentation.component.SoundSignalBars
@@ -83,6 +91,8 @@ internal fun HomeCard(
     modifier: Modifier = Modifier,
     nowPlayingState: PlaybackState? = null,
     onPlayTrack: () -> Unit = {},
+    mixDownload: DownloadGroupStatus = DownloadGroupStatus.NotDownloaded,
+    onMixDownloadClick: () -> Unit = {},
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -160,6 +170,14 @@ internal fun HomeCard(
                         color = Color.White
                     )
                 }
+            }
+
+            if (item is HomeItem.MixItem) {
+                DownloadBadge(
+                    status = mixDownload,
+                    onClick = onMixDownloadClick,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                )
             }
         }
 
@@ -267,6 +285,81 @@ private fun PlayBadge(onClick: () -> Unit, modifier: Modifier = Modifier) {
             tint = Color.White,
             modifier = Modifier.size(16.dp)
         )
+    }
+}
+
+/** Downloads a mix from its card, and shows how far that download is. */
+@Composable
+private fun DownloadBadge(
+    status: DownloadGroupStatus,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val description = when (status) {
+        DownloadGroupStatus.NotDownloaded -> "Download"
+        is DownloadGroupStatus.InProgress -> "Cancel Download"
+        DownloadGroupStatus.Downloaded -> "Downloaded"
+        is DownloadGroupStatus.Failed -> "Retry Download"
+    }
+    Box(
+        modifier = modifier
+            .padding(8.dp)
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.6F))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        when (status) {
+            DownloadGroupStatus.NotDownloaded -> Icon(
+                imageVector = Icons.Rounded.ArrowDownward,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+
+            is DownloadGroupStatus.InProgress -> {
+                val progress = status.progress
+                if (progress == null) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        trackColor = Color.White.copy(alpha = 0.25F),
+                        strokeCap = StrokeCap.Round
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        progress = { progress.coerceIn(0F, 1F) },
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        trackColor = Color.White.copy(alpha = 0.25F),
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(Color.White, RoundedCornerShape(1.5.dp))
+                )
+            }
+
+            DownloadGroupStatus.Downloaded -> Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+
+            is DownloadGroupStatus.Failed -> Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }
 
