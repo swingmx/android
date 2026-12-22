@@ -1,6 +1,7 @@
 package com.android.swingmusic.profile.presentation.screen
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,12 +12,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,6 +36,8 @@ import com.android.swingmusic.common.presentation.navigator.CommonNavigator
 import com.android.swingmusic.profile.presentation.component.ProfileSnackbarHost
 import com.android.swingmusic.profile.presentation.component.ProfileTopBar
 import com.android.swingmusic.profile.presentation.component.SettingsGroup
+import com.android.swingmusic.profile.presentation.component.SettingsGroupDivider
+import com.android.swingmusic.profile.presentation.component.SwitchRow
 import com.android.swingmusic.profile.presentation.event.StorageUiEffect
 import com.android.swingmusic.profile.presentation.event.StorageUiEvent
 import com.android.swingmusic.profile.presentation.state.StorageUiState
@@ -83,8 +90,51 @@ private fun StorageScreenContent(
             modifier = Modifier
                 .padding(paddingValues)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 200.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            SectionLabel("Downloads")
+            SettingsGroup {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 80.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1F)) {
+                        Text(text = "Downloaded music", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = downloadsLabel(uiState),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    OutlinedButton(
+                        onClick = { onEvent(StorageUiEvent.OnRemoveDownloadsClicked) },
+                        enabled = !uiState.isRemovingDownloads && uiState.hasDownloads,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .3F))
+                    ) {
+                        if (uiState.isRemovingDownloads) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Remove all")
+                        }
+                    }
+                }
+                SettingsGroupDivider(inset = false)
+                SwitchRow(
+                    title = "Download over Wi-Fi only",
+                    subtitle = "Downloads wait when you're on mobile data",
+                    checked = uiState.downloadWifiOnly,
+                    onCheckedChange = { onEvent(StorageUiEvent.OnDownloadWifiOnlyChanged(it)) }
+                )
+            }
+
+            Spacer(modifier = Modifier.size(6.dp))
+            SectionLabel("Cache")
             SettingsGroup {
                 Row(
                     modifier = Modifier
@@ -118,12 +168,55 @@ private fun StorageScreenContent(
             }
         }
     }
+
+    if (uiState.showRemoveDownloadsDialog) {
+        AlertDialog(
+            onDismissRequest = { onEvent(StorageUiEvent.OnRemoveDownloadsDismissed) },
+            title = { Text("Remove all downloads?") },
+            text = {
+                Text("Every downloaded song is deleted from this device. Your library on the server isn't touched.")
+            },
+            confirmButton = {
+                TextButton(onClick = { onEvent(StorageUiEvent.OnRemoveDownloadsConfirmed) }) {
+                    Text("Remove all", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onEvent(StorageUiEvent.OnRemoveDownloadsDismissed) }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+}
+
+private fun downloadsLabel(uiState: StorageUiState): String = when {
+    uiState.downloadedSongs == 0 && uiState.hasDownloads -> "Downloading"
+    uiState.downloadedSongs == 0 -> "Nothing downloaded"
+    uiState.downloadedSongs == 1 -> "1 song · ${formatBytes(uiState.downloadedBytes)}"
+    else -> "${uiState.downloadedSongs} songs · ${formatBytes(uiState.downloadedBytes)}"
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF0A0A0A)
 @Composable
 private fun StorageScreenContentPreview() {
     SwingMusicTheme {
-        StorageScreenContent(uiState = StorageUiState(imageCacheBytes = 48L * 1024 * 1024), onEvent = {})
+        StorageScreenContent(
+            uiState = StorageUiState(
+                imageCacheBytes = 48L * 1024 * 1024,
+                downloadedSongs = 42,
+                downloadedBytes = 1_288_490_188L,
+                hasDownloads = true
+            ),
+            onEvent = {}
+        )
     }
 }

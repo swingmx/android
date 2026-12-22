@@ -16,5 +16,6 @@ internal sealed interface ProfileUiEvent {
     data object OnSettingsClicked : ProfileUiEvent
     data object OnLogOutClicked : ProfileUiEvent
     data object OnLogOutDismissed : ProfileUiEvent
+    data class OnDeleteDownloadsChanged(val checked: Boolean) : ProfileUiEvent
     data object OnLogOutConfirmed : ProfileUiEvent
 }

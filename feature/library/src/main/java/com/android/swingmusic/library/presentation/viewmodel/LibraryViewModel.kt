@@ -3,6 +3,8 @@ package com.android.swingmusic.library.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.auth.data.avatar.AvatarStore
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.library.domain.LibraryRepository
 import com.android.swingmusic.library.presentation.event.LibraryUiEffect
 import com.android.swingmusic.library.presentation.event.LibraryUiEvent
@@ -11,6 +13,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -20,6 +23,7 @@ import javax.inject.Inject
 internal class LibraryViewModel @Inject constructor(
     private val avatarStore: AvatarStore,
     private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -38,6 +42,13 @@ internal class LibraryViewModel @Inject constructor(
             val url = libraryRepository.getBaseUrl()
             updateUiState { copy(baseUrl = url) }
         }
+        viewModelScope.launch {
+            combine(downloadRepository.observeTracks(), downloadRepository.observeTotalBytes()) { tracks, bytes ->
+                tracks.count { it.state == DownloadState.COMPLETED } to bytes
+            }.collect { (songs, bytes) ->
+                updateUiState { copy(downloadedSongs = songs, downloadedBytes = bytes) }
+            }
+        }
     }
 
     fun onEvent(event: LibraryUiEvent) {
@@ -49,6 +60,7 @@ internal class LibraryViewModel @Inject constructor(
             LibraryUiEvent.OnAlbumsClicked -> _uiEffect.trySend(LibraryUiEffect.NavigateToAlbums)
             LibraryUiEvent.OnArtistsClicked -> _uiEffect.trySend(LibraryUiEffect.NavigateToArtists)
             LibraryUiEvent.OnFoldersClicked -> _uiEffect.trySend(LibraryUiEffect.NavigateToFolders)
+            LibraryUiEvent.OnDownloadsClicked -> _uiEffect.trySend(LibraryUiEffect.NavigateToDownloads)
         }
     }
 
