@@ -36,6 +36,10 @@ interface AppSettingsRepository {
     suspend fun setLyricsOverrideUnsynced(enabled: Boolean)
     suspend fun setLyricsWordSweep(enabled: Boolean)
 
+    /** Downloads wait for Wi-Fi (an unmetered network) instead of using mobile data. */
+    val downloadWifiOnly: Flow<Boolean>
+    suspend fun setDownloadWifiOnly(enabled: Boolean)
+
     val repeatMode: Flow<RepeatMode>
     suspend fun setRepeatMode(mode: RepeatMode)
     suspend fun setSearchOnBrandColours(enabled: Boolean)

@@ -13,6 +13,9 @@ interface DownloadRepository {
 
     fun observeGroups(): Flow<List<DownloadGroup>>
 
+    /** What unfinished downloads are waiting for, or null when nothing holds them back. */
+    fun observeWaitingFor(): Flow<DownloadWait?>
+
     /** Bytes used by finished downloads. */
     fun observeTotalBytes(): Flow<Long>
 

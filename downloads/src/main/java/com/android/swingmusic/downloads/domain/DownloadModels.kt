@@ -13,6 +13,8 @@ data class DownloadStatus(
     val failure: DownloadFailure? = null
 )
 
+enum class DownloadWait { NETWORK, WIFI }
+
 enum class DownloadGroupKind { ALBUM, PLAYLIST, FAVOURITES, FOLDER, ARTIST, MIX }
 
 /** Something downloaded as a whole. [trackHashes] are in the order the group shows them. */

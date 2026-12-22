@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.scheduler.Requirements
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.database.data.dao.DownloadDao
 import com.android.swingmusic.database.data.entity.DownloadGroupEntity
@@ -24,7 +25,9 @@ import com.android.swingmusic.downloads.domain.DownloadGroupKind
 import com.android.swingmusic.downloads.domain.DownloadRepository
 import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.domain.DownloadWait
 import com.android.swingmusic.downloads.domain.DownloadedTrack
+import com.android.swingmusic.settings.domain.repository.AppSettingsRepository
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
@@ -55,7 +58,8 @@ class DataDownloadRepository @Inject constructor(
     private val dao: DownloadDao,
     private val ownerProvider: DownloadOwnerProvider,
     private val engine: Lazy<DownloadEngine>,
-    private val downloadedTracks: DownloadedTracks
+    private val downloadedTracks: DownloadedTracks,
+    private val appSettingsRepository: AppSettingsRepository
 ) : DownloadRepository {
 
     // The download manager is only touched from the main thread.
@@ -69,6 +73,8 @@ class DataDownloadRepository @Inject constructor(
     /** Progress (0..1, null when the size isn't known) of running downloads, by download id. */
     private val progress = MutableStateFlow<Map<String, Float?>>(emptyMap())
     private var progressJob: Job? = null
+
+    private val waitingFor = MutableStateFlow<DownloadWait?>(null)
 
     private val ownedRows: Flow<Pair<DownloadOwner?, List<DownloadTrackEntity>>> =
         ownerProvider.owner.flatMapLatest { owner ->
@@ -98,6 +104,26 @@ class DataDownloadRepository @Inject constructor(
             }
             trackProgress(downloadManager)
         }
+
+        override fun onWaitingForRequirementsChanged(
+            downloadManager: DownloadManager,
+            waitingForRequirements: Boolean
+        ) = updateWaitingFor(downloadManager)
+
+        override fun onRequirementsStateChanged(
+            downloadManager: DownloadManager,
+            requirements: Requirements,
+            notMetRequirements: Int
+        ) = updateWaitingFor(downloadManager)
+    }
+
+    private fun updateWaitingFor(downloadManager: DownloadManager) {
+        val notMet = downloadManager.notMetRequirements
+        waitingFor.value = when {
+            !downloadManager.isWaitingForRequirements -> null
+            notMet and Requirements.NETWORK_UNMETERED != 0 -> DownloadWait.WIFI
+            else -> DownloadWait.NETWORK
+        }
     }
 
     init {
@@ -105,6 +131,14 @@ class DataDownloadRepository @Inject constructor(
             val downloadManager = withContext(Dispatchers.IO) { engine.get().downloadManager }
             downloadManager.addListener(listener)
             manager.complete(downloadManager)
+            launch {
+                appSettingsRepository.downloadWifiOnly.collect { wifiOnly ->
+                    downloadManager.requirements = Requirements(
+                        if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK
+                    )
+                    updateWaitingFor(downloadManager)
+                }
+            }
             ownerProvider.owner.collectLatest { owner -> reconcile(downloadManager, owner) }
         }
         scope.launch {
@@ -131,6 +165,8 @@ class DataDownloadRepository @Inject constructor(
                 )
             }
         }
+
+    override fun observeWaitingFor(): Flow<DownloadWait?> = waitingFor
 
     override fun observeTracks(): Flow<List<DownloadedTrack>> =
         ownedRows.map { (_, rows) -> rows.map { it.toDownloadedTrack() } }

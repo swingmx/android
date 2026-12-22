@@ -36,6 +36,7 @@ dependencies {
     implementation(project(":auth"))
     implementation(project(":core"))
     implementation(project(":database"))
+    implementation(project(":feature:settings"))
 
     // Kotlin extensions
     implementation(libs.androidx.core.ktx)

@@ -69,6 +69,12 @@ class AppSettingsDataRepository @Inject constructor(
 
     override val searchOnBrandColours: Flow<Boolean> = appSettings.getSearchOnBrandColours
 
+    override val downloadWifiOnly: Flow<Boolean> = appSettings.getDownloadWifiOnly
+
+    override suspend fun setDownloadWifiOnly(enabled: Boolean) {
+        appSettings.updateDownloadWifiOnly(enabled)
+    }
+
     override suspend fun setUseLyricsPlugin(enabled: Boolean) {
         appSettings.updateUseLyricsPlugin(enabled)
     }
