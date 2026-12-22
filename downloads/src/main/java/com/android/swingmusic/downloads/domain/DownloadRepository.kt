@@ -28,13 +28,28 @@ interface DownloadRepository {
     fun observeTotalBytes(): Flow<Long>
 
     /**
-     * Downloads [tracks]. With a [group] they belong to it (and the group's track list is replaced
+     * Downloads [tracks], resuming any that were stopped. With a [group] they belong to it (and the group's track list is replaced
      * by them); without one each track is kept until removed on its own.
      */
     suspend fun download(tracks: List<Track>, group: DownloadGroup? = null)
 
-    /** Stops keeping [trackHash] on its own. Its file goes unless a downloaded group still contains it. */
+    /**
+     * Deletes the download of [trackHash], finished or not. A group that contains it keeps it as a
+     * member, so the group shows as partly downloaded and downloading it again fetches the track.
+     */
     suspend fun remove(trackHash: String)
+
+    /**
+     * Stops the group's unfinished downloads and keeps what has arrived. Downloading the group
+     * again picks up where it stopped.
+     */
+    suspend fun stopGroup(groupId: String)
+
+    /** Carries on with the group's stopped downloads and tries its failed ones again. */
+    suspend fun resumeGroup(groupId: String)
+
+    /** Replaces finished downloads with a better copy where the quality setting now allows one. */
+    suspend fun upgradeQuality(trackHashes: List<String>)
 
     /** Removes the group and every track of it that nothing else keeps. */
     suspend fun removeGroup(groupId: String)
@@ -52,6 +67,9 @@ interface DownloadRepository {
      * its page was just loaded from the server. Does nothing for a group that isn't downloaded.
      */
     suspend fun updateGroupInfo(group: DownloadGroup)
+
+    /** Returns once nothing of the current user is downloading or waiting its turn. */
+    suspend fun awaitDownloadsFinished()
 
     /** A synced group follows the server: tracks added there are downloaded, removed ones are dropped. */
     suspend fun setAutoSync(groupId: String, enabled: Boolean)

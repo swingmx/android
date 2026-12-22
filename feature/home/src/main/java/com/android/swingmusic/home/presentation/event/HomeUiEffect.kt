@@ -15,4 +15,6 @@ internal sealed class HomeUiEffect {
     data object NavigateToDownloads : HomeUiEffect()
     data class DownloadTracks(val tracks: List<Track>, val group: DownloadGroup) : HomeUiEffect()
     data class RemoveDownload(val groupId: String) : HomeUiEffect()
+    data class StopDownload(val groupId: String) : HomeUiEffect()
+    data class ResumeDownload(val groupId: String) : HomeUiEffect()
 }

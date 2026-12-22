@@ -86,6 +86,12 @@ interface DownloadDao {
     @Query("UPDATE download_group SET lastSyncedAt = :lastSyncedAt WHERE ownerId = :ownerId AND groupId = :groupId")
     suspend fun setLastSynced(ownerId: String, groupId: String, lastSyncedAt: Long)
 
+    @Query(
+        "UPDATE download_track SET quality = :quality, bytes = :bytes, completedAt = :completedAt " +
+            "WHERE ownerId = :ownerId AND trackHash = :trackHash"
+    )
+    suspend fun updateQuality(ownerId: String, trackHash: String, quality: String, bytes: Long, completedAt: Long)
+
     @Query("DELETE FROM download_track WHERE ownerId = :ownerId")
     suspend fun deleteAllTracks(ownerId: String)
 

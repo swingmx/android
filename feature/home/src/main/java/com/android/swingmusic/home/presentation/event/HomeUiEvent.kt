@@ -15,4 +15,6 @@ internal sealed interface HomeUiEvent {
     data class OnMixDownloadClicked(val mix: Mix) : HomeUiEvent
     data object OnRemoveMixDownloadConfirmed : HomeUiEvent
     data object OnRemoveMixDownloadDismissed : HomeUiEvent
+    data object OnStopMixDownloadConfirmed : HomeUiEvent
+    data object OnStopMixDownloadDismissed : HomeUiEvent
 }

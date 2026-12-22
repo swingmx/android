@@ -76,6 +76,10 @@ class FakeDownloadRepository(
     override suspend fun download(tracks: List<Track>, group: DownloadGroup?) = record("download")
     override suspend fun remove(trackHash: String) = record("remove:$trackHash")
     override suspend fun removeGroup(groupId: String) = record("removeGroup:$groupId")
+    override suspend fun stopGroup(groupId: String) = record("stopGroup:$groupId")
+    override suspend fun resumeGroup(groupId: String) = record("resumeGroup:$groupId")
+    override suspend fun upgradeQuality(trackHashes: List<String>) = record("upgradeQuality")
+    override suspend fun awaitDownloadsFinished() = Unit
     override suspend fun removeAll() = record("removeAll")
     override suspend fun pauseAll() = record("pauseAll")
     override suspend fun resumeAll() = record("resumeAll")
@@ -142,6 +146,46 @@ class DownloadsViewModelTest {
         val state = viewModel(library()).uiState.value
 
         assertEquals(listOf("e"), state.looseTracks.map { it.trackHash })
+    }
+
+    @Test
+    fun `a group also lists its unfinished tracks, which don't play`() {
+        val state = viewModel(library()).uiState.value
+
+        assertEquals(listOf("a", "b", "c"), state.groups[0].allTracks.map { it.trackHash })
+        assertEquals(listOf("a", "c"), state.groups[0].tracks.map { it.trackHash })
+        assertEquals(DownloadState.DOWNLOADING, state.statuses["b"]?.state)
+    }
+
+    @Test
+    fun `a group can be resumed while one of its tracks is stopped or failed`() {
+        val repository = library()
+        val viewModel = viewModel(repository)
+        assertFalse(viewModel.uiState.value.groups[0].canResume)
+
+        repository.tracks.value = listOf(
+            downloaded("a"),
+            downloaded("b", trackNumber = 2, state = DownloadState.PAUSED),
+            downloaded("d", state = DownloadState.FAILED),
+        )
+
+        val state = viewModel.uiState.value
+        assertTrue(state.groups[0].canResume)
+        assertTrue(state.groups[1].canResume)
+
+        viewModel.onEvent(DownloadsUiEvent.OnResumeGroupClicked(album.id))
+        assertEquals(listOf("resumeGroup:${album.id}"), repository.calls)
+    }
+
+    @Test
+    fun `unfinished tracks downloaded on their own are listed apart from the finished ones`() {
+        val repository = library()
+        repository.tracks.value += downloaded("h", pinned = true, state = DownloadState.PAUSED)
+        val state = viewModel(repository).uiState.value
+
+        assertEquals(listOf("e"), state.looseTracks.map { it.trackHash })
+        assertEquals(listOf("f", "h"), state.unfinishedLooseTracks.map { it.trackHash })
+        assertEquals(DownloadState.PAUSED, state.statuses["h"]?.state)
     }
 
     @Test

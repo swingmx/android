@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
@@ -75,8 +77,12 @@ internal class StorageViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            val size = downloadRepository.streamCacheBytes()
-            _uiState.update { it.copy(streamCacheBytes = size) }
+            // The cache grows while music streams, so the figure is kept fresh while the screen is open.
+            while (isActive) {
+                val size = downloadRepository.streamCacheBytes()
+                _uiState.update { it.copy(streamCacheBytes = size) }
+                delay(2_000)
+            }
         }
     }
 

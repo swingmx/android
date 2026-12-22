@@ -183,7 +183,7 @@ fun TrackItem(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (download is DownloadIndicator.Downloaded || download is DownloadIndicator.InProgress) {
+                        if (download != null && download != DownloadIndicator.NotDownloaded) {
                             TrackDownloadMark(state = download, modifier = Modifier.padding(end = 4.dp))
                         }
 

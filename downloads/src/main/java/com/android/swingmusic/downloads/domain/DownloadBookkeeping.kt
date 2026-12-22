@@ -42,6 +42,18 @@ object DownloadBookkeeping {
 
     const val QUALITY_ORIGINAL = "original"
 
+    /** A quality as a bitrate for comparing: the original file counts as better than any transcode. */
+    fun qualityRank(quality: String): Int = quality.toIntOrNull() ?: Int.MAX_VALUE
+
+    /**
+     * The quality a finished download could be replaced with, or null when the copy on the device
+     * is already as good as the current setting gives.
+     */
+    fun upgradeTarget(current: String, wanted: String, canTranscode: Boolean, trackBitrateKbps: Int): String? {
+        val target = effectiveQuality(wanted, canTranscode, trackBitrateKbps)
+        return target.takeIf { qualityRank(it) > qualityRank(current) }
+    }
+
     /**
      * The quality a track is actually downloaded at: the wanted MP3 bitrate when the server can
      * transcode and the file's own bitrate is higher, the original file otherwise.

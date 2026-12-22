@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.android.swingmusic.common.presentation.navigator.TabReselect
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -641,7 +642,8 @@ fun SearchScreen(
                         currentArtisthash = null,
                         bottomSheetItems = trackMenuItems(
                             track,
-                            download = downloadStatuses[track.trackHash].toMenuOption()
+                            download = downloadStatuses[track.trackHash].toMenuOption(),
+                            upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
                         ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
@@ -657,6 +659,11 @@ fun SearchScreen(
 
                                 is BottomSheetAction.RemoveDownload ->
                                     trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
+                                is BottomSheetAction.UpgradeDownload -> {
+                                    trackDownloadsViewModel.upgradeQuality(sheetTrack.trackHash)
+                                    scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                                }
 
                                 is BottomSheetAction.GotoAlbum -> {
                                     navigator.gotoAlbumWithInfo(sheetTrack.albumHash)
@@ -834,5 +841,6 @@ internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.stat
     null -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
-    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
+    DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)
+    DownloadState.PAUSED -> DownloadIndicator.Partial(progress ?: 0f)
 }

@@ -6,11 +6,15 @@ enum class DownloadState { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED }
 
 enum class DownloadFailure { NOT_FOUND, NO_SPACE, UNAUTHORIZED, UNKNOWN }
 
-/** [progress] is 0..1 while downloading, or null when the size isn't known. */
+/** [progress] is 0..1 of what has arrived so far (also while paused), or null when the size isn't known. */
 data class DownloadStatus(
     val state: DownloadState,
     val progress: Float? = null,
-    val failure: DownloadFailure? = null
+    val failure: DownloadFailure? = null,
+    /** "original", or the MP3 bitrate in kbps of the copy on the device. */
+    val quality: String = "original",
+    /** The quality a finished download can be replaced with under the current setting, if better. */
+    val upgradeTo: String? = null
 )
 
 enum class DownloadWait { NETWORK, WIFI }

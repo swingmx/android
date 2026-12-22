@@ -2,6 +2,7 @@ package com.android.swingmusic.downloads
 
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.downloads.data.DownloadOwnerProvider
+import com.android.swingmusic.downloads.data.DownloadIdParts
 import com.android.swingmusic.downloads.data.downloadId
 import com.android.swingmusic.downloads.data.parseDownloadId
 import com.android.swingmusic.downloads.domain.DownloadBookkeeping
@@ -120,7 +121,10 @@ class DownloadBookkeepingTest {
 
     @Test
     fun `download ids round trip and foreign ids are rejected`() {
-        assertEquals("owner" to "hash", parseDownloadId(downloadId("owner", "hash")))
+        assertEquals(DownloadIdParts("owner", "hash", "original"), parseDownloadId(downloadId("owner", "hash")))
+        assertEquals(DownloadIdParts("owner", "hash", "192"), parseDownloadId(downloadId("owner", "hash", "192")))
+        assertEquals("owner:hash", downloadId("owner", "hash"))
+        assertNull(parseDownloadId("owner:hash@"))
         assertNull(parseDownloadId("no-separator"))
         assertNull(parseDownloadId(":hash"))
         assertNull(parseDownloadId("owner:"))
@@ -133,5 +137,15 @@ class DownloadBookkeepingTest {
         assertEquals("original", DownloadBookkeeping.effectiveQuality("320", canTranscode = true, trackBitrateKbps = 128))
         assertEquals("original", DownloadBookkeeping.effectiveQuality("320", canTranscode = true, trackBitrateKbps = 320))
         assertEquals("original", DownloadBookkeeping.effectiveQuality("original", canTranscode = true, trackBitrateKbps = 1538))
+    }
+
+    @Test
+    fun `a download can be upgraded only to something better than what is on the device`() {
+        assertEquals("320", DownloadBookkeeping.upgradeTarget("128", "320", canTranscode = true, trackBitrateKbps = 1500))
+        assertEquals("original", DownloadBookkeeping.upgradeTarget("128", "original", canTranscode = true, trackBitrateKbps = 1500))
+        assertEquals("original", DownloadBookkeeping.upgradeTarget("128", "320", canTranscode = true, trackBitrateKbps = 256))
+        assertNull(DownloadBookkeeping.upgradeTarget("320", "128", canTranscode = true, trackBitrateKbps = 1500))
+        assertNull(DownloadBookkeeping.upgradeTarget("original", "320", canTranscode = true, trackBitrateKbps = 1500))
+        assertNull(DownloadBookkeeping.upgradeTarget("192", "192", canTranscode = true, trackBitrateKbps = 1500))
     }
 }

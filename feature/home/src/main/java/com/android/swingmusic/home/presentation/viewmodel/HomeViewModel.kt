@@ -11,6 +11,7 @@ import com.android.swingmusic.core.domain.util.QueueSource
 import com.android.swingmusic.downloads.domain.DownloadGroupKind
 import com.android.swingmusic.downloads.domain.DownloadGroupStatus
 import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.downloads.domain.downloadGroupStatus
 import com.android.swingmusic.home.domain.HomeRepository
 import com.android.swingmusic.home.presentation.event.HomeUiEffect
@@ -64,11 +65,18 @@ internal class HomeViewModel @Inject constructor(
         }
         viewModelScope.launch {
             combine(downloadRepository.observeGroups(), downloadRepository.observeStatus()) { groups, statuses ->
-                groups.filter { it.kind == DownloadGroupKind.MIX }
-                    .associate { it.id to downloadGroupStatus(it.trackHashes, statuses) }
+                val mixes = groups.filter { it.kind == DownloadGroupKind.MIX }
+                val downloads = mixes.associate { it.id to downloadGroupStatus(it.trackHashes, statuses) }
+                val counts = mixes.associate { mix ->
+                    val completed = mix.trackHashes.count { statuses[it]?.state == DownloadState.COMPLETED }
+                    mix.id to (completed to mix.trackHashes.size)
+                }
+                downloads to counts
             }
                 .distinctUntilChanged()
-                .collect { mixDownloads -> updateUiState { copy(mixDownloads = mixDownloads) } }
+                .collect { (mixDownloads, counts) ->
+                    updateUiState { copy(mixDownloads = mixDownloads, mixDownloadCounts = counts) }
+                }
         }
     }
 
@@ -92,6 +100,14 @@ internal class HomeViewModel @Inject constructor(
             }
 
             HomeUiEvent.OnRemoveMixDownloadDismissed -> updateUiState { copy(mixPendingRemoval = null) }
+            HomeUiEvent.OnStopMixDownloadConfirmed -> {
+                _uiState.value.mixPendingStop?.let {
+                    _uiEffect.trySend(HomeUiEffect.StopDownload(it.downloadGroupId))
+                }
+                updateUiState { copy(mixPendingStop = null) }
+            }
+
+            HomeUiEvent.OnStopMixDownloadDismissed -> updateUiState { copy(mixPendingStop = null) }
         }
     }
 
@@ -212,19 +228,24 @@ internal class HomeViewModel @Inject constructor(
         if (state.preparingMixDownloadId != null) return
         when (state.mixDownloadStatus(mix)) {
             DownloadGroupStatus.NotDownloaded, is DownloadGroupStatus.Failed -> downloadMix(mix)
-            is DownloadGroupStatus.InProgress -> _uiEffect.trySend(HomeUiEffect.RemoveDownload(mix.downloadGroupId))
+            is DownloadGroupStatus.Partial -> downloadMix(mix, resume = true)
+            is DownloadGroupStatus.InProgress -> updateUiState { copy(mixPendingStop = mix) }
             DownloadGroupStatus.Downloaded -> updateUiState { copy(mixPendingRemoval = mix) }
         }
     }
 
-    private fun downloadMix(mix: Mix) {
+    /** With [resume] a mix whose tracks can't be loaded still carries on with what it was downloaded with. */
+    private fun downloadMix(mix: Mix, resume: Boolean = false) {
         updateUiState { copy(preparingMixDownloadId = mix.id) }
         viewModelScope.launch {
             val tracks = (homeRepository.getMixTracks(mix) as? Resource.Success)?.data
             updateUiState { copy(preparingMixDownloadId = null) }
             _uiEffect.trySend(
-                if (tracks.isNullOrEmpty()) HomeUiEffect.ShowSnackBar("Couldn't load this mix's tracks")
-                else HomeUiEffect.DownloadTracks(tracks, mix.toDownloadGroup())
+                when {
+                    !tracks.isNullOrEmpty() -> HomeUiEffect.DownloadTracks(tracks, mix.toDownloadGroup())
+                    resume -> HomeUiEffect.ResumeDownload(mix.downloadGroupId)
+                    else -> HomeUiEffect.ShowSnackBar("Couldn't load this mix's tracks")
+                }
             )
         }
     }

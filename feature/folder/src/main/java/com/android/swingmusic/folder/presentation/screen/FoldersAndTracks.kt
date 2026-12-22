@@ -1,18 +1,29 @@
 package com.android.swingmusic.folder.presentation.screen
 
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.rounded.ArrowCircleDown
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.animation.animateContentSize
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.ui.platform.LocalContext
-import android.widget.Toast
 import com.android.swingmusic.playlist.presentation.screen.AddToPlaylistSheet
 import com.android.swingmusic.playlist.domain.toPlaylistTarget
 import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +32,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
@@ -54,7 +68,10 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -74,6 +91,7 @@ import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
 import com.android.swingmusic.downloads.domain.DownloadStatus
 import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.groupDownloadCounts
 import com.android.swingmusic.downloads.presentation.groupDownloadStatus
 import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.folder.presentation.event.FolderUiEffect
@@ -81,6 +99,7 @@ import com.android.swingmusic.folder.presentation.event.FolderUiEvent
 import com.android.swingmusic.folder.presentation.model.FolderContentItem
 import com.android.swingmusic.folder.presentation.state.FoldersContentPagingState
 import com.android.swingmusic.folder.presentation.viewmodel.FoldersViewModel
+import com.android.swingmusic.folder.presentation.viewmodel.OfflineFolderContent
 import com.android.swingmusic.folder.presentation.viewmodel.folderDownloadGroupId
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
@@ -93,6 +112,7 @@ import com.android.swingmusic.uicomponent.presentation.component.MobileDataDownl
 import com.android.swingmusic.uicomponent.presentation.component.NotEnoughStorageDialog
 import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
 import com.android.swingmusic.uicomponent.presentation.component.FolderItem
 import com.android.swingmusic.uicomponent.presentation.component.PathIndicatorItem
@@ -108,6 +128,8 @@ private fun FoldersAndTracks(
     currentFolder: Folder,
     homeDir: Folder,
     foldersContentPagingState: FoldersContentPagingState,
+    offlineContent: OfflineFolderContent?,
+    onLoadResult: (FolderUiEvent) -> Unit,
     currentTrackHash: String,
     playbackState: PlaybackState,
     navPaths: List<Folder>,
@@ -126,6 +148,8 @@ private fun FoldersAndTracks(
     onSaveScroll: (path: String, index: Int, offset: Int) -> Unit,
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
     downloadButton: @Composable RowScope.(hasTracks: Boolean) -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    onViewDownloads: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
@@ -134,6 +158,17 @@ private fun FoldersAndTracks(
     var playlistTrack: Track? by remember { mutableStateOf(null) }
 
     val pagingContent = foldersContentPagingState.pagingContent.collectAsLazyPagingItems()
+
+    val refreshState = pagingContent.loadState.refresh
+    val pagingPath = foldersContentPagingState.path
+    val isPagingCurrentFolder = pagingPath == currentFolder.path.trimEnd('/')
+    LaunchedEffect(pagingContent, refreshState) {
+        when (refreshState) {
+            is LoadState.Error -> onLoadResult(FolderUiEvent.OnLoadFailed(pagingPath, refreshState.error))
+            is LoadState.NotLoading -> onLoadResult(FolderUiEvent.OnLoadSucceeded(pagingPath))
+            is LoadState.Loading -> Unit
+        }
+    }
 
     val pathsEverShown = remember { mutableStateOf(setOf<String>()) }
     val isKnownPath = currentFolder.path.trimEnd('/') in pathsEverShown.value
@@ -174,7 +209,7 @@ private fun FoldersAndTracks(
         }
     }
 
-    val refreshState = rememberPullToRefreshState()
+    val pullToRefreshState = rememberPullToRefreshState()
 
     val lazyColumnState = rememberLazyListState()
     val pathsLazyRowState = rememberLazyListState()
@@ -198,11 +233,15 @@ private fun FoldersAndTracks(
             }
     }
 
-    Scaffold { it ->
+    Scaffold(
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState, modifier = Modifier.padding(bottom = 170.dp))
+        }
+    ) { it ->
         PullToRefreshBox(
             modifier = Modifier.fillMaxSize(),
             isRefreshing = isManualRefreshing,
-            state = refreshState,
+            state = pullToRefreshState,
             onRefresh = {
                 onManualRefreshingChange(true)
                 onPullToRefresh(FolderUiEvent.OnPullToRefresh(currentFolder))
@@ -213,7 +252,7 @@ private fun FoldersAndTracks(
                         .padding(top = 76.dp)
                         .align(Alignment.TopCenter),
                     isRefreshing = isManualRefreshing,
-                    state = refreshState
+                    state = pullToRefreshState
                 )
             }
         ) {
@@ -240,7 +279,8 @@ private fun FoldersAndTracks(
                         )
                         Spacer(modifier = Modifier.weight(1F))
                         downloadButton(
-                            pagingContent.itemSnapshotList.items.any { it is FolderContentItem.TrackItem }
+                            offlineContent == null &&
+                                    pagingContent.itemSnapshotList.items.any { it is FolderContentItem.TrackItem }
                         )
                     }
                 }
@@ -255,7 +295,6 @@ private fun FoldersAndTracks(
                         pathsLazyRowState.animateScrollToItem(if (index >= 0) index else 0)
                     }
 
-                    val context = LocalContext.current
 
                     playlistTrack?.let { track ->
 
@@ -275,7 +314,7 @@ private fun FoldersAndTracks(
 
                             onDismiss = { playlistTrack = null },
 
-                            onDone = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+                            onDone = { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
 
                         )
 
@@ -292,8 +331,13 @@ private fun FoldersAndTracks(
                                 isFavorite = track.isFavorite,
                                 bottomSheetItems = trackMenuItems(
                                     track,
-                                    hide = setOf(TrackMenuOption.GotoFolder),
-                                    download = downloadStatuses[track.trackHash].toMenuOption()
+                                    hide = if (offlineContent != null) {
+                                        setOf(TrackMenuOption.GotoFolder, TrackMenuOption.AddToPlaylist)
+                                    } else {
+                                        setOf(TrackMenuOption.GotoFolder)
+                                    },
+                                    download = downloadStatuses[track.trackHash].toMenuOption(),
+                                    upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
                                 ),
                                 onHideBottomSheet = {
                                     showTrackBottomSheet = it
@@ -322,52 +366,118 @@ private fun FoldersAndTracks(
                     ) {
                         // Navigation Paths
                         stickyHeader {
-                            LazyRow(
-                                state = pathsLazyRowState,
-                                modifier = Modifier
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .fillMaxWidth()
-                                    .padding(start = 9.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Always display a root dir item
-                                item {
-                                    PathIndicatorItem(
-                                        folder = homeDir,
-                                        isRootPath = true,
-                                        isCurrentPath = homeDir.path == currentFolder.path,
-                                        onClick = { navFolder ->
-                                            onClickNavPath(navFolder)
-                                        }
-                                    )
-                                }
-
-                                itemsIndexed(navPaths) { index, folder ->
-                                    // Ignore home dir because it is already displayed
-                                    if (folder.path != "\$home") {
+                            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+                                LazyRow(
+                                    state = pathsLazyRowState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 9.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // Always display a root dir item
+                                    item {
                                         PathIndicatorItem(
-                                            folder = folder,
-                                            isCurrentPath = folder.path == currentFolder.path,
+                                            folder = homeDir,
+                                            isRootPath = true,
+                                            isCurrentPath = homeDir.path == currentFolder.path,
                                             onClick = { navFolder ->
                                                 onClickNavPath(navFolder)
                                             }
                                         )
                                     }
-                                    if (navPaths.size != 1 &&
-                                        index != navPaths.lastIndex
+
+                                    itemsIndexed(navPaths) { index, folder ->
+                                        // Ignore home dir because it is already displayed
+                                        if (folder.path != "\$home") {
+                                            PathIndicatorItem(
+                                                folder = folder,
+                                                isCurrentPath = folder.path == currentFolder.path,
+                                                onClick = { navFolder ->
+                                                    onClickNavPath(navFolder)
+                                                }
+                                            )
+                                        }
+                                        if (navPaths.size != 1 &&
+                                            index != navPaths.lastIndex
+                                        ) {
+                                            val tint =
+                                                if (navPaths[index + 1].path == currentFolder.path)
+                                                    MaterialTheme.colorScheme.onSurface else
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = .30F)
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                tint = tint,
+                                                contentDescription = "Arrow Right"
+                                            )
+                                        }
+                                    }
+                                }
+                                if (offlineContent != null) {
+                                    OfflineBanner(
+                                        isChecking = isPagingCurrentFolder && refreshState is LoadState.Loading,
+                                        onRetry = { onRetry(FolderUiEvent.OnRetry(FolderUiEvent.OnClickFolder(currentFolder))) },
+                                        onViewDownloads = onViewDownloads
+                                    )
+                                }
+                            }
+                        }
+
+                        if (offlineContent != null) {
+                            items(
+                                items = offlineContent.folders,
+                                key = { folder -> "folder:${folder.path}" }
+                            ) { folder ->
+                                FolderItem(
+                                    folder = folder,
+                                    onClickFolderItem = { clickedFolder ->
+                                        onClickFolder(clickedFolder)
+                                    },
+                                    onClickMoreVert = {}
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = offlineContent.tracks,
+                                key = { _, track -> "track:${track.trackHash}" }
+                            ) { index, track ->
+                                TrackItem(
+                                    track = track,
+                                    showMenuIcon = true,
+                                    isCurrentTrack = track.trackHash == currentTrackHash,
+                                    playbackState = playbackState,
+                                    baseUrl = baseUrl,
+                                    download = downloadStatuses[track.trackHash].toIndicator(),
+                                    onClickTrackItem = {
+                                        onClickTrackItem(index, offlineContent.tracks)
+                                    },
+                                    onClickMoreVert = { clickTrack ->
+                                        clickedTrack = clickTrack
+                                        showTrackBottomSheet = true
+                                    }
+                                )
+                            }
+
+                            if (offlineContent.isEmpty) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 48.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        val tint =
-                                            if (navPaths[index + 1].path == currentFolder.path)
-                                                MaterialTheme.colorScheme.onSurface else
-                                                MaterialTheme.colorScheme.onSurface.copy(alpha = .30F)
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            tint = tint,
-                                            contentDescription = "Arrow Right"
+                                        Text(
+                                            text = "No downloaded music in this folder",
+                                            style = MaterialTheme.typography.bodyLarge
                                         )
                                     }
                                 }
                             }
+
+                            item {
+                                Spacer(modifier = Modifier.height(200.dp))
+                            }
+
+                            return@LazyColumn
                         }
 
                         if (pagingContent.loadState.refresh is LoadState.NotLoading) {
@@ -588,7 +698,9 @@ fun FoldersAndTracksScreen(
     val startDownload = rememberDownloadStarter()
     val downloadGroups by trackDownloadsViewModel.groups.collectAsState()
     val preparingDownloadPath by remember { foldersViewModel.preparingDownloadPath }
-    val context = LocalContext.current
+    val offlineContent by remember { foldersViewModel.offlineContent }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     ObserverAsEvent(foldersViewModel.uiEffect) { effect ->
         when (effect) {
@@ -596,7 +708,7 @@ fun FoldersAndTracksScreen(
                 trackDownloadsViewModel.requestGroupDownload(effect.tracks, effect.group)
 
             is FolderUiEffect.ShowMessage ->
-                Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
+                scope.launch { snackbarHostState.showSnackbar(effect.message) }
         }
     }
 
@@ -671,6 +783,10 @@ fun FoldersAndTracksScreen(
             currentFolder = currentFolder,
             homeDir = homeDir,
             foldersContentPagingState = foldersViewModel.foldersContentPaging.value,
+            offlineContent = offlineContent,
+            snackbarHostState = snackbarHostState,
+            onViewDownloads = { navigator.gotoDownloads() },
+            onLoadResult = { event -> foldersViewModel.onFolderUiEvent(event) },
             currentTrackHash = currentTrackHash,
             playbackState = playbackState,
             navPaths = navPaths,
@@ -739,6 +855,11 @@ fun FoldersAndTracksScreen(
                     is BottomSheetAction.RemoveDownload ->
                         trackDownloadsViewModel.remove(track.trackHash)
 
+                    is BottomSheetAction.UpgradeDownload -> {
+                        trackDownloadsViewModel.upgradeQuality(track.trackHash)
+                        scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                    }
+
                     is BottomSheetAction.GotoAlbum -> {
                         albumWithInfoViewModel.onAlbumWithInfoUiEvent(
                             AlbumWithInfoUiEvent.OnLoadAlbumWithInfo(
@@ -791,7 +912,117 @@ private fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state
     null -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
-    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
+    DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)
+    DownloadState.PAUSED -> DownloadIndicator.Partial(progress ?: 0f)
+}
+
+/**
+ * Tells the user the list is built from downloads. Expanded it offers Retry and a way to the
+ * Downloads screen; collapsed it is a thin strip that still says "Offline" and can retry.
+ */
+@Composable
+private fun OfflineBanner(isChecking: Boolean, onRetry: () -> Unit, onViewDownloads: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(true) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(if (expanded) 20.dp else 50.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .animateContentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(start = 14.dp, end = 4.dp, top = if (expanded) 10.dp else 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloudOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(if (expanded) 22.dp else 18.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1F)) {
+                Text(
+                    text = if (expanded) "You're offline" else "Offline · downloaded music",
+                    style = if (expanded) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (expanded) {
+                    Text(
+                        text = "Showing the music downloaded to this device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (!expanded) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                } else {
+                    IconButton(onClick = onRetry) {
+                        Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Retry")
+                    }
+                }
+            }
+            IconButton(onClick = { expanded = !expanded }) {
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand"
+                )
+            }
+        }
+        if (expanded) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onViewDownloads,
+                    modifier = Modifier.weight(1F)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowCircleDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("View downloads")
+                }
+                OutlinedButton(
+                    onClick = onRetry,
+                    enabled = !isChecking,
+                    modifier = Modifier.weight(1F)
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            strokeCap = StrokeCap.Round
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Retry")
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -805,6 +1036,7 @@ private fun FolderDownloadButton(
     onDownload: () -> Unit,
 ) {
     val prompt by viewModel.groupDownloadPrompt.collectAsState()
+    val (completedCount, totalCount) = groupDownloadCounts(groupId, groups, statuses)
 
     GroupDownloadButton(
         state = if (preparing) {
@@ -814,8 +1046,11 @@ private fun FolderDownloadButton(
         },
         name = name,
         onDownload = onDownload,
+        onStop = { viewModel.stopGroup(groupId) },
         onRemove = { viewModel.removeGroup(groupId) },
-        enabled = !preparing
+        enabled = !preparing,
+        completedCount = completedCount,
+        totalCount = totalCount
     )
 
     when (val current = prompt) {
@@ -844,6 +1079,7 @@ private fun FolderDownloadButton(
 private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
     DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
     is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    is DownloadGroupStatus.Partial -> DownloadIndicator.Partial(progress)
     DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
     is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }

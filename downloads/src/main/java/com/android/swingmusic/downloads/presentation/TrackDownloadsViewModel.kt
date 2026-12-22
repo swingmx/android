@@ -112,6 +112,20 @@ class TrackDownloadsViewModel @Inject constructor(
         downloadsScope.launch { downloadRepository.remove(trackHash) }
     }
 
+    /** Stops what is still downloading in the group; finished tracks stay and it can be resumed. */
+    fun stopGroup(groupId: String) {
+        downloadsScope.launch { downloadRepository.stopGroup(groupId) }
+    }
+
+    fun resumeGroup(groupId: String) {
+        downloadsScope.launch { downloadRepository.resumeGroup(groupId) }
+    }
+
+    /** Replaces the download with a better copy, where the quality setting now allows one. */
+    fun upgradeQuality(trackHash: String) {
+        downloadsScope.launch { downloadRepository.upgradeQuality(listOf(trackHash)) }
+    }
+
     fun removeGroup(groupId: String) {
         downloadsScope.launch { downloadRepository.removeGroup(groupId) }
     }
@@ -126,8 +140,9 @@ class TrackDownloadsViewModel @Inject constructor(
 /** The menu item to offer for a track in this download state. */
 fun DownloadStatus?.toMenuOption(): TrackDownloadOption = when (this?.state) {
     null, DownloadState.FAILED -> TrackDownloadOption.Download
+    DownloadState.PAUSED -> TrackDownloadOption.ResumeDownload
     DownloadState.COMPLETED -> TrackDownloadOption.RemoveDownload
-    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> TrackDownloadOption.CancelDownload
+    DownloadState.QUEUED, DownloadState.DOWNLOADING -> TrackDownloadOption.CancelDownload
 }
 
 /**
@@ -140,3 +155,13 @@ fun groupDownloadStatus(
     groups: Map<String, DownloadGroup>,
     statuses: Map<String, DownloadStatus>
 ): DownloadGroupStatus = downloadGroupStatus(groups[groupId]?.trackHashes.orEmpty(), statuses)
+
+/** How many tracks of the group [groupId] are on the device, and how many tracks it has. */
+fun groupDownloadCounts(
+    groupId: String,
+    groups: Map<String, DownloadGroup>,
+    statuses: Map<String, DownloadStatus>
+): Pair<Int, Int> {
+    val hashes = groups[groupId]?.trackHashes.orEmpty()
+    return hashes.count { statuses[it]?.state == DownloadState.COMPLETED } to hashes.size
+}

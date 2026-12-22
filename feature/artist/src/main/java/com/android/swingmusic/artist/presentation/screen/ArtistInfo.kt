@@ -1,5 +1,6 @@
 package com.android.swingmusic.artist.presentation.screen
 
+import com.android.swingmusic.downloads.presentation.groupDownloadCounts
 import com.android.swingmusic.playlist.domain.toPlaylistTarget
 import android.annotation.SuppressLint
 import android.content.res.Configuration
@@ -125,6 +126,7 @@ import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
 import com.android.swingmusic.uicomponent.presentation.component.ListeningStatsSection
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.PlayAndShuffleButtons
@@ -267,7 +269,8 @@ private fun ArtistInfo(
                     bottomSheetItems = trackMenuItems(
                         track,
                         gotoArtistEnabled = artistInfo.artist.artistHash != track.trackHash && track.trackArtists.size != 1,
-                        download = downloadStatuses[track.trackHash].toMenuOption()
+                        download = downloadStatuses[track.trackHash].toMenuOption(),
+                        upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
                     ),
                     onHideBottomSheet = {
                         showTrackBottomSheet = it
@@ -1278,6 +1281,11 @@ fun ArtistInfoScreen(
                                     is BottomSheetAction.RemoveDownload ->
                                         trackDownloadsViewModel.remove(track.trackHash)
 
+                                    is BottomSheetAction.UpgradeDownload -> {
+                                        trackDownloadsViewModel.upgradeQuality(track.trackHash)
+                                        scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                                    }
+
                                     is BottomSheetAction.GotoAlbum -> {
                                         commonNavigator.gotoAlbumWithInfo(track.albumHash)
                                     }
@@ -1767,6 +1775,7 @@ private fun ArtistDownloadButton(
 ) {
     val groups by viewModel.groups.collectAsState()
     val prompt by viewModel.groupDownloadPrompt.collectAsState()
+    val (completedCount, totalCount) = groupDownloadCounts(groupId, groups, statuses)
 
     GroupDownloadButton(
         state = if (preparing) {
@@ -1776,8 +1785,11 @@ private fun ArtistDownloadButton(
         },
         name = name,
         onDownload = onDownload,
+        onStop = { viewModel.stopGroup(groupId) },
         onRemove = { viewModel.removeGroup(groupId) },
-        enabled = !preparing
+        enabled = !preparing,
+        completedCount = completedCount,
+        totalCount = totalCount
     )
 
     when (val current = prompt) {
@@ -1806,6 +1818,7 @@ private fun ArtistDownloadButton(
 private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
     DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
     is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    is DownloadGroupStatus.Partial -> DownloadIndicator.Partial(progress)
     DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
     is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }
@@ -1828,7 +1841,8 @@ internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.stat
     null -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
-    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
+    DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)
+    DownloadState.PAUSED -> DownloadIndicator.Partial(progress ?: 0f)
 }
 
 internal fun String.getFolderName(): String {

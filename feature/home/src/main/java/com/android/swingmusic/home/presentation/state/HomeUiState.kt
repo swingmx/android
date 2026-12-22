@@ -26,6 +26,9 @@ internal data class HomeUiState(
     val mixDownloads: Map<String, DownloadGroupStatus> = emptyMap(),
     val preparingMixDownloadId: String? = null,
     val mixPendingRemoval: Mix? = null,
+    /** Tracks on the device and tracks in all, by the id of each downloaded mix. */
+    val mixDownloadCounts: Map<String, Pair<Int, Int>> = emptyMap(),
+    val mixPendingStop: Mix? = null,
 ) {
     /** What the download badge of [mix]'s card shows. */
     fun mixDownloadStatus(mix: Mix): DownloadGroupStatus = when {

@@ -55,6 +55,9 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.gson)
 
+    // WorkManager
+    implementation(libs.androidx.work.runtime.ktx)
+
     // Timber
     implementation(libs.timber)
 

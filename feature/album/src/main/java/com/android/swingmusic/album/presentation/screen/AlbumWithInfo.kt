@@ -94,6 +94,7 @@ import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
 import com.android.swingmusic.downloads.domain.asGroupStatus
 import com.android.swingmusic.downloads.presentation.groupDownloadStatus
 import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.groupDownloadCounts
 import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
@@ -116,6 +117,7 @@ import com.android.swingmusic.uicomponent.presentation.component.OptionsItemType
 import com.android.swingmusic.uicomponent.presentation.component.ScrimTopBar
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
 import com.android.swingmusic.uicomponent.presentation.component.PlayAndShuffleButtons
@@ -267,7 +269,8 @@ fun AlbumWithInfo(
                         } else {
                             setOf(TrackMenuOption.GotoAlbum)
                         },
-                        download = downloadStatuses[track.trackHash].toMenuOption()
+                        download = downloadStatuses[track.trackHash].toMenuOption(),
+                        upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
                     ),
                     onHideBottomSheet = {
                         showTrackBottomSheet = it
@@ -931,6 +934,11 @@ fun AlbumWithInfoScreen(
                                     is BottomSheetAction.RemoveDownload ->
                                         trackDownloadsViewModel.remove(track.trackHash)
 
+                                    is BottomSheetAction.UpgradeDownload -> {
+                                        trackDownloadsViewModel.upgradeQuality(track.trackHash)
+                                        showQueueSnackbar(UPGRADE_DOWNLOAD_MESSAGE)
+                                    }
+
                                     is BottomSheetAction.GotoFolder -> {
                                         navigator.gotoSourceFolder(
                                             sheetAction.name,
@@ -1030,11 +1038,16 @@ private fun AlbumDownloadButton(
     val groups by viewModel.groups.collectAsState()
     val prompt by viewModel.groupDownloadPrompt.collectAsState()
 
+    val (completedCount, totalCount) = groupDownloadCounts(group.id, groups, statuses)
+
     GroupDownloadButton(
         state = groupDownloadStatus(group.id, groups, statuses).toIndicator(),
         name = group.name,
         onDownload = onDownload,
-        onRemove = { viewModel.removeGroup(group.id) }
+        onStop = { viewModel.stopGroup(group.id) },
+        onRemove = { viewModel.removeGroup(group.id) },
+        completedCount = completedCount,
+        totalCount = totalCount
     )
 
     when (val current = prompt) {
@@ -1063,6 +1076,7 @@ private fun AlbumDownloadButton(
 private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
     DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
     is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    is DownloadGroupStatus.Partial -> DownloadIndicator.Partial(progress)
     DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
     is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }

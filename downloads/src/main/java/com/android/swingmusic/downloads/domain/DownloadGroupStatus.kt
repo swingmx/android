@@ -4,12 +4,19 @@ package com.android.swingmusic.downloads.domain
 sealed interface DownloadGroupStatus {
     data object NotDownloaded : DownloadGroupStatus
 
-    /** [progress] is 0..1 over all the tracks, or null while nothing has been measured yet. */
+    /** Something is downloading or waiting its turn. [progress] is 0..1 over all the tracks, or null while nothing has been measured yet. */
     data class InProgress(val progress: Float?) : DownloadGroupStatus
+
+    /**
+     * Part of it is on the device and nothing is on its way: it was stopped, or a track was removed
+     * or failed. Downloading again fetches the rest. [progress] is 0..1 over all the tracks.
+     */
+    data class Partial(val progress: Float, val completedCount: Int, val totalCount: Int, val failedCount: Int) :
+        DownloadGroupStatus
 
     data object Downloaded : DownloadGroupStatus
 
-    /** Nothing is on its way and [failedCount] tracks failed, so downloading again retries them. */
+    /** Nothing is on the device or on its way and [failedCount] tracks failed, so downloading again retries them. */
     data class Failed(val failedCount: Int) : DownloadGroupStatus
 }
 
@@ -19,11 +26,11 @@ fun downloadGroupStatus(
     statuses: Map<String, DownloadStatus>
 ): DownloadGroupStatus {
     if (trackHashes.isEmpty()) return DownloadGroupStatus.NotDownloaded
-
     var completed = 0
     var failed = 0
-    var active = 0
-    var runningProgress = 0f
+    var running = 0
+    var paused = 0
+    var partProgress = 0f
     var measured = false
     for (hash in trackHashes) {
         val status = statuses[hash] ?: continue
@@ -31,24 +38,20 @@ fun downloadGroupStatus(
             DownloadState.COMPLETED -> completed++
             DownloadState.FAILED -> failed++
             DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> {
-                active++
+                if (status.state == DownloadState.PAUSED) paused++ else running++
                 status.progress?.let {
-                    runningProgress += it.coerceIn(0f, 1f)
+                    partProgress += it.coerceIn(0f, 1f)
                     measured = true
                 }
             }
         }
     }
-
+    val progress = ((completed + partProgress) / trackHashes.size).coerceIn(0f, 1f)
     return when {
         completed == trackHashes.size -> DownloadGroupStatus.Downloaded
-        active > 0 -> DownloadGroupStatus.InProgress(
-            if (completed > 0 || measured) {
-                ((completed + runningProgress) / trackHashes.size).coerceIn(0f, 1f)
-            } else {
-                null
-            }
-        )
+        running > 0 -> DownloadGroupStatus.InProgress(progress.takeIf { completed > 0 || measured })
+        completed > 0 || paused > 0 ->
+            DownloadGroupStatus.Partial(progress, completed, trackHashes.size, failed)
         failed > 0 -> DownloadGroupStatus.Failed(failed)
         else -> DownloadGroupStatus.NotDownloaded
     }
@@ -59,6 +62,7 @@ fun DownloadStatus?.asGroupStatus(): DownloadGroupStatus = when (this?.state) {
     null -> DownloadGroupStatus.NotDownloaded
     DownloadState.COMPLETED -> DownloadGroupStatus.Downloaded
     DownloadState.FAILED -> DownloadGroupStatus.Failed(1)
-    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED ->
+    DownloadState.QUEUED, DownloadState.DOWNLOADING ->
         DownloadGroupStatus.InProgress(progress?.coerceIn(0f, 1f))
+    DownloadState.PAUSED -> DownloadGroupStatus.Partial(progress?.coerceIn(0f, 1f) ?: 0f, 0, 1, 0)
 }

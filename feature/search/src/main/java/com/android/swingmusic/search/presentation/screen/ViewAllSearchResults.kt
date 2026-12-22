@@ -62,6 +62,7 @@ import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
@@ -229,7 +230,8 @@ fun ViewAllSearchResults(
                         currentArtisthash = null,
                         bottomSheetItems = trackMenuItems(
                             track,
-                            download = downloadStatuses[track.trackHash].toMenuOption()
+                            download = downloadStatuses[track.trackHash].toMenuOption(),
+                            upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
                         ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
@@ -245,6 +247,11 @@ fun ViewAllSearchResults(
 
                                 is BottomSheetAction.RemoveDownload ->
                                     trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
+                                is BottomSheetAction.UpgradeDownload -> {
+                                    trackDownloadsViewModel.upgradeQuality(sheetTrack.trackHash)
+                                    scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                                }
 
                                 is BottomSheetAction.GotoAlbum -> {
                                     navigator.gotoAlbumWithInfo(sheetTrack.albumHash)

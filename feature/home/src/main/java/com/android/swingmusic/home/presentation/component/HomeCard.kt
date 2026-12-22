@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowCircleDown
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -297,7 +297,8 @@ private fun DownloadBadge(
 ) {
     val description = when (status) {
         DownloadGroupStatus.NotDownloaded -> "Download"
-        is DownloadGroupStatus.InProgress -> "Cancel Download"
+        is DownloadGroupStatus.InProgress -> "Stop Download"
+        is DownloadGroupStatus.Partial -> "Resume Download"
         DownloadGroupStatus.Downloaded -> "Downloaded"
         is DownloadGroupStatus.Failed -> "Retry Download"
     }
@@ -346,8 +347,25 @@ private fun DownloadBadge(
                 )
             }
 
+            is DownloadGroupStatus.Partial -> {
+                CircularProgressIndicator(
+                    progress = { status.progress.coerceIn(0F, 1F) },
+                    modifier = Modifier.size(18.dp),
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    trackColor = Color.White.copy(alpha = 0.25F),
+                    strokeCap = StrokeCap.Round
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDownward,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+
             DownloadGroupStatus.Downloaded -> Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = Icons.Rounded.ArrowCircleDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp)

@@ -11,6 +11,7 @@ internal sealed interface DownloadsUiEvent {
     data object OnGroupPlayClicked : DownloadsUiEvent
     data object OnGroupShuffleClicked : DownloadsUiEvent
     data class OnGroupTrackClicked(val index: Int) : DownloadsUiEvent
+    data class OnResumeGroupClicked(val groupId: String) : DownloadsUiEvent
     data class OnRemoveGroupClicked(val groupId: String) : DownloadsUiEvent
     data object OnRemoveGroupConfirmed : DownloadsUiEvent
     data class OnGroupSyncChanged(val groupId: String, val enabled: Boolean) : DownloadsUiEvent

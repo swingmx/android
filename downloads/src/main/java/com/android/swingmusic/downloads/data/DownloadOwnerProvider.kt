@@ -36,12 +36,24 @@ class DownloadOwnerProvider @Inject constructor(
     }
 }
 
-/** The id of a download in the download manager, also its key in the downloads cache. */
-fun downloadId(ownerId: String, trackHash: String): String = "$ownerId:$trackHash"
+/**
+ * The id of a download in the download manager, also its key in the downloads cache. A transcoded
+ * copy carries its bitrate, so a better copy can download next to the one it will replace.
+ */
+fun downloadId(ownerId: String, trackHash: String, quality: String = QUALITY_ORIGINAL): String =
+    if (quality == QUALITY_ORIGINAL) "$ownerId:$trackHash" else "$ownerId:$trackHash@$quality"
 
-/** Owner id and track hash of a [downloadId], or null for an id this app didn't make. */
-fun parseDownloadId(id: String): Pair<String, String>? {
+data class DownloadIdParts(val ownerId: String, val trackHash: String, val quality: String)
+
+/** The parts of a [downloadId], or null for an id this app didn't make. */
+fun parseDownloadId(id: String): DownloadIdParts? {
     val separator = id.indexOf(':')
     if (separator <= 0 || separator == id.lastIndex) return null
-    return id.substring(0, separator) to id.substring(separator + 1)
+    val rest = id.substring(separator + 1)
+    val trackHash = rest.substringBefore('@')
+    if (trackHash.isEmpty()) return null
+    val quality = if ('@' in rest) rest.substringAfter('@').ifEmpty { return null } else QUALITY_ORIGINAL
+    return DownloadIdParts(id.substring(0, separator), trackHash, quality)
 }
+
+const val QUALITY_ORIGINAL = "original"

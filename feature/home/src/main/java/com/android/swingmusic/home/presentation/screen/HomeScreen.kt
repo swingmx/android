@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.android.swingmusic.common.presentation.navigator.TabReselect
+import com.android.swingmusic.home.presentation.state.downloadGroupId
+import com.android.swingmusic.uicomponent.presentation.component.StopDownloadDialog
 import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,6 +156,8 @@ internal fun HomeScreen(
             }
 
             is HomeUiEffect.RemoveDownload -> trackDownloadsViewModel.removeGroup(effect.groupId)
+            is HomeUiEffect.StopDownload -> trackDownloadsViewModel.stopGroup(effect.groupId)
+            is HomeUiEffect.ResumeDownload -> startDownload { trackDownloadsViewModel.resumeGroup(effect.groupId) }
         }
     }
 
@@ -205,6 +209,19 @@ private fun HomeScreenContent(
     val titleState = rememberLargeTitleState(listState)
     val topBarHeight = largeTitleTopBarHeight()
     val refreshState = rememberPullToRefreshState()
+
+    uiState.mixPendingStop?.let { mix ->
+        if (uiState.mixDownloadStatus(mix) is DownloadGroupStatus.InProgress) {
+            val (completedCount, totalCount) = uiState.mixDownloadCounts[mix.downloadGroupId] ?: (0 to 0)
+            StopDownloadDialog(
+                name = mix.title,
+                completedCount = completedCount,
+                totalCount = totalCount,
+                onConfirm = { onEvent(HomeUiEvent.OnStopMixDownloadConfirmed) },
+                onDismiss = { onEvent(HomeUiEvent.OnStopMixDownloadDismissed) }
+            )
+        }
+    }
 
     uiState.mixPendingRemoval?.let { mix ->
         RemoveDownloadDialog(

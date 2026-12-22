@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
@@ -75,14 +77,18 @@ class DataDownloadRepository @Inject constructor(
     // The download manager is only touched from the main thread.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    // One at a time, so a download's state changes reach the database in the order they happened.
-    private val stateWrites = Dispatchers.IO.limitedParallelism(1)
+    // A download's state changes reach the database strictly in the order they happened: each is
+    // queued here and the next one starts only when the one before it has finished.
+    private val stateWrites = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private val manager = CompletableDeferred<DownloadManager>()
 
     /** Progress (0..1, null when the size isn't known) of running downloads, by download id. */
     private val progress = MutableStateFlow<Map<String, Float?>>(emptyMap())
     private var progressJob: Job? = null
+
+    /** Progress of downloads that are stopped or waiting their turn, by download id. */
+    private val settledProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
 
     private val waitingFor = MutableStateFlow<DownloadWait?>(null)
 
@@ -103,34 +109,45 @@ class DataDownloadRepository @Inject constructor(
             download: Download,
             finalException: Exception?
         ) {
-            val (ownerId, trackHash) = parseDownloadId(download.request.id) ?: return
-            val interrupted = lastRawState.put(download.request.id, download.state) == Download.STATE_DOWNLOADING &&
+            val id = download.request.id
+            val parts = parseDownloadId(id) ?: return
+            val interrupted = lastRawState.put(id, download.state) == Download.STATE_DOWNLOADING &&
                 (download.state == Download.STATE_QUEUED || download.state == Download.STATE_STOPPED)
             if (interrupted && download.isTranscode() && download.bytesDownloaded > 0) {
                 // A transcode resumed mid-file isn't the same stream, so it starts over instead.
-                downloadManager.removeDownload(download.request.id)
+                downloadManager.removeDownload(id)
                 downloadManager.addDownload(download.request, download.stopReason)
                 return
             }
             val state = download.toState() ?: return
             val failure = if (state == DownloadState.FAILED) classify(finalException) else null
             val bytes = download.bytesDownloaded
-            scope.launch(stateWrites) {
+            rememberSettledProgress(download)
+            stateWrites.trySend {
+                val row = dao.getTrack(parts.ownerId, parts.trackHash) ?: return@trySend
+                if (row.quality != parts.quality) {
+                    finishUpgrade(row, parts.quality, state, bytes)
+                    return@trySend
+                }
                 dao.updateState(
-                    ownerId = ownerId,
-                    trackHash = trackHash,
+                    ownerId = parts.ownerId,
+                    trackHash = parts.trackHash,
                     state = state.name,
                     bytes = bytes,
                     failure = failure?.name,
                     completedAt = if (state == DownloadState.COMPLETED) System.currentTimeMillis() else null
                 )
-                if (state == DownloadState.COMPLETED) saveExtras(ownerId, listOf(trackHash))
+                if (state == DownloadState.COMPLETED) {
+                    saveExtras(parts.ownerId, listOf(parts.trackHash))
+                    dropFromStreamCache(parts.trackHash)
+                }
             }
             trackProgress(downloadManager)
         }
 
         override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
             lastRawState.remove(download.request.id)
+            settledProgress.update { it - download.request.id }
         }
 
         override fun onWaitingForRequirementsChanged(
@@ -142,7 +159,37 @@ class DataDownloadRepository @Inject constructor(
             downloadManager: DownloadManager,
             requirements: Requirements,
             notMetRequirements: Int
-        ) = updateWaitingFor(downloadManager)
+        ) {
+            updateWaitingFor(downloadManager)
+            // The connection is back: give downloads that failed without it another go.
+            if (notMetRequirements == 0) scope.launch { retryFailed(automatic = true) }
+        }
+    }
+
+    /** How far a download that isn't running got, so a stopped one still shows its progress. */
+    private fun rememberSettledProgress(download: Download) {
+        val waiting = download.state == Download.STATE_STOPPED || download.state == Download.STATE_QUEUED
+        val percent = download.percentDownloaded
+        settledProgress.update {
+            if (waiting && percent >= 0f) it + (download.request.id to percent / 100f) else it - download.request.id
+        }
+    }
+
+    /** A better copy of an already finished download arrived (or didn't): swap it in, or drop it. */
+    private suspend fun finishUpgrade(row: DownloadTrackEntity, newQuality: String, state: DownloadState, bytes: Long) {
+        when (state) {
+            DownloadState.COMPLETED -> {
+                dao.updateQuality(row.ownerId, row.trackHash, newQuality, bytes, System.currentTimeMillis())
+                onManager { it.removeDownload(downloadId(row.ownerId, row.trackHash, row.quality)) }
+            }
+            DownloadState.FAILED -> onManager { it.removeDownload(downloadId(row.ownerId, row.trackHash, newQuality)) }
+            else -> Unit
+        }
+    }
+
+    // A downloaded track plays from its download, so a copy kept from streaming is only dead weight.
+    private suspend fun dropFromStreamCache(trackHash: String) = withContext(Dispatchers.IO) {
+        runCatching { engine.get().streamCache.removeResource(trackHash) }
     }
 
     private fun updateWaitingFor(downloadManager: DownloadManager) {
@@ -155,6 +202,17 @@ class DataDownloadRepository @Inject constructor(
     }
 
     init {
+        scope.launch(Dispatchers.IO) {
+            for (write in stateWrites) {
+                try {
+                    write()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.tag("DOWNLOADS").e(e, "Couldn't record a download's state")
+                }
+            }
+        }
         scope.launch {
             val downloadManager = withContext(Dispatchers.IO) { engine.get().downloadManager }
             downloadManager.addListener(listener)
@@ -165,6 +223,7 @@ class DataDownloadRepository @Inject constructor(
                         if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK
                     )
                     updateWaitingFor(downloadManager)
+                    DownloadResumeWorker.schedule(context, wifiOnly, replace = true)
                 }
             }
             ownerProvider.owner.collectLatest { owner ->
@@ -180,25 +239,37 @@ class DataDownloadRepository @Inject constructor(
                 downloadedTracks.update(
                     ownerId = owner?.id,
                     completed = rows.filter { it.state == DownloadState.COMPLETED.name }
-                        .mapTo(HashSet()) { it.trackHash }
+                        .associate { it.trackHash to it.quality }
                 )
             }
         }
     }
 
-    override fun observeStatus(): Flow<Map<String, DownloadStatus>> =
-        combine(ownedRows, progress) { (owner, rows), running ->
-            rows.associate { row ->
-                val state = row.downloadState()
-                row.trackHash to DownloadStatus(
-                    state = state,
-                    progress = if (state == DownloadState.DOWNLOADING && owner != null) {
-                        running[downloadId(owner.id, row.trackHash)]
-                    } else null,
-                    failure = row.downloadFailure()
-                )
-            }
+    override fun observeStatus(): Flow<Map<String, DownloadStatus>> = combine(
+        ownedRows,
+        progress,
+        settledProgress,
+        appSettingsRepository.downloadQuality,
+        canTranscode
+    ) { (owner, rows), running, settled, wantedQuality, canTranscode ->
+        rows.associate { row ->
+            val state = row.downloadState()
+            val id = owner?.let { downloadId(it.id, row.trackHash, row.quality) }
+            row.trackHash to DownloadStatus(
+                state = state,
+                progress = when (state) {
+                    DownloadState.DOWNLOADING -> running[id]
+                    DownloadState.PAUSED, DownloadState.QUEUED -> settled[id]
+                    else -> null
+                },
+                failure = row.downloadFailure(),
+                quality = row.quality,
+                upgradeTo = if (state == DownloadState.COMPLETED) {
+                    DownloadBookkeeping.upgradeTarget(row.quality, wantedQuality, canTranscode, row.bitrate)
+                } else null
+            )
         }
+    }
 
     override fun observeWaitingFor(): Flow<DownloadWait?> = waitingFor
 
@@ -237,6 +308,7 @@ class DataDownloadRepository @Inject constructor(
         val wanted = tracks.distinctBy { it.trackHash }
         val toStart = wanted.filter { DownloadBookkeeping.needsStart(existing[it.trackHash]?.downloadState()) }
         val starting = toStart.mapTo(HashSet()) { it.trackHash }
+        val toResume = wanted.mapNotNull { existing[it.trackHash] }.filter { it.state == DownloadState.PAUSED.name }
         val wantedQuality = appSettingsRepository.downloadQuality.first()
         val qualities = toStart.associate {
             it.trackHash to DownloadBookkeeping.effectiveQuality(wantedQuality, canTranscode.value, it.bitrate)
@@ -282,21 +354,75 @@ class DataDownloadRepository @Inject constructor(
             }
         }
 
-        if (toStart.isEmpty()) return
+        if (toStart.isEmpty() && toResume.isEmpty()) return
         onManager { downloadManager ->
             toStart.forEach {
-                downloadManager.addDownload(request(owner, it.trackHash, it.filepath, qualities.getValue(it.trackHash)))
+                downloadManager.addDownload(
+                    request(owner, it.trackHash, it.filepath, qualities.getValue(it.trackHash), it.title)
+                )
             }
-            startService()
+            toResume.forEach {
+                downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), Download.STOP_REASON_NONE)
+            }
+            keepDownloading()
         }
     }
 
     override suspend fun remove(trackHash: String) {
         val owner = ownerProvider.current() ?: return
-        dao.setPinned(owner.id, trackHash, false)
-        val groups = dao.getGroupTracks(owner.id).groupBy({ it.groupId }, { it.trackHash }).values
-        if (DownloadBookkeeping.deleteWhenUnpinned(trackHash, groups)) {
-            deleteTracks(owner, listOf(trackHash))
+        deleteTracks(owner, listOf(trackHash))
+    }
+
+    override suspend fun stopGroup(groupId: String) {
+        val owner = ownerProvider.current() ?: return
+        val members = dao.getGroupTracks(owner.id).filter { it.groupId == groupId }.mapTo(HashSet()) { it.trackHash }
+        val unfinished = dao.getTracks(owner.id).filter {
+            it.trackHash in members &&
+                (it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name)
+        }
+        onManager { downloadManager ->
+            unfinished.forEach {
+                downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), STOP_REASON_USER)
+            }
+        }
+    }
+
+    override suspend fun resumeGroup(groupId: String) {
+        val owner = ownerProvider.current() ?: return
+        val members = dao.getGroupTracks(owner.id).filter { it.groupId == groupId }.mapTo(HashSet()) { it.trackHash }
+        val rows = dao.getTracks(owner.id).filter { it.trackHash in members }
+        val paused = rows.filter { it.state == DownloadState.PAUSED.name }
+        val failed = rows.filter { it.state == DownloadState.FAILED.name }
+        if (paused.isEmpty() && failed.isEmpty()) return
+        failed.forEach { dao.updateState(owner.id, it.trackHash, DownloadState.QUEUED.name, 0, null, null) }
+        onManager { downloadManager ->
+            paused.forEach {
+                downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), Download.STOP_REASON_NONE)
+            }
+            failed.forEach {
+                downloadManager.addDownload(request(owner, it.trackHash, it.filepath, it.quality, it.title))
+            }
+            keepDownloading()
+        }
+    }
+
+    override suspend fun upgradeQuality(trackHashes: List<String>) {
+        val owner = ownerProvider.current() ?: return
+        val wanted = appSettingsRepository.downloadQuality.first()
+        val wantedHashes = trackHashes.toSet()
+        val upgrades = dao.getTracks(owner.id)
+            .filter { it.trackHash in wantedHashes && it.state == DownloadState.COMPLETED.name }
+            .mapNotNull { row ->
+                DownloadBookkeeping.upgradeTarget(row.quality, wanted, canTranscode.value, row.bitrate)
+                    ?.let { target -> row to target }
+            }
+        if (upgrades.isEmpty()) return
+        // The copy on the device stays until the better one has fully arrived.
+        onManager { downloadManager ->
+            upgrades.forEach { (row, target) ->
+                downloadManager.addDownload(request(owner, row.trackHash, row.filepath, target, row.title))
+            }
+            keepDownloading()
         }
     }
 
@@ -331,7 +457,7 @@ class DataDownloadRepository @Inject constructor(
             }
         )
         onManager { downloadManager ->
-            hashes.forEach { downloadManager.removeDownload(downloadId(owner.id, it)) }
+            hashes.forEach { hash -> variantIds(owner.id, hash).forEach(downloadManager::removeDownload) }
         }
     }
 
@@ -339,17 +465,25 @@ class DataDownloadRepository @Inject constructor(
 
     override suspend fun resumeAll() {
         setStopReason(Download.STOP_REASON_NONE)
-        onManager { startService() }
+        onManager { keepDownloading() }
     }
 
-    override suspend fun retryFailed() {
+    override suspend fun retryFailed() = retryFailed(automatic = false)
+
+    /** An [automatic] retry leaves tracks the server no longer has alone; asking for those again is pointless. */
+    private suspend fun retryFailed(automatic: Boolean) {
         val owner = ownerProvider.current() ?: return
-        val failed = dao.getTracks(owner.id).filter { it.state == DownloadState.FAILED.name }
+        val failed = dao.getTracks(owner.id).filter {
+            it.state == DownloadState.FAILED.name &&
+                !(automatic && it.failure == DownloadFailure.NOT_FOUND.name)
+        }
         if (failed.isEmpty()) return
         failed.forEach { dao.updateState(owner.id, it.trackHash, DownloadState.QUEUED.name, 0, null, null) }
         onManager { downloadManager ->
-            failed.forEach { downloadManager.addDownload(request(owner, it.trackHash, it.filepath, it.quality)) }
-            startService()
+            failed.forEach {
+                downloadManager.addDownload(request(owner, it.trackHash, it.filepath, it.quality, it.title))
+            }
+            keepDownloading()
         }
     }
 
@@ -423,7 +557,9 @@ class DataDownloadRepository @Inject constructor(
             it.state != DownloadState.COMPLETED.name && it.state != DownloadState.FAILED.name
         }
         onManager { downloadManager ->
-            unfinished.forEach { downloadManager.setStopReason(downloadId(owner.id, it.trackHash), reason) }
+            unfinished.forEach {
+                downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), reason)
+            }
         }
     }
 
@@ -435,7 +571,7 @@ class DataDownloadRepository @Inject constructor(
         offlineLyrics.remove(owner.id, trackHashes)
         removeUnusedImages(images)
         onManager { downloadManager ->
-            trackHashes.forEach { downloadManager.removeDownload(downloadId(owner.id, it)) }
+            trackHashes.forEach { hash -> variantIds(owner.id, hash).forEach(downloadManager::removeDownload) }
         }
     }
 
@@ -461,6 +597,10 @@ class DataDownloadRepository @Inject constructor(
         offlineImages.remove(paths.distinct().filter { it !in inUse })
     }
 
+    /** Every id a track's download can have: the original and each transcoded copy. */
+    private fun variantIds(ownerId: String, trackHash: String): List<String> =
+        QUALITIES.map { downloadId(ownerId, trackHash, it) }
+
     private suspend fun onManager(block: (DownloadManager) -> Unit) {
         val downloadManager = manager.await()
         withContext(Dispatchers.Main.immediate) { block(downloadManager) }
@@ -480,13 +620,30 @@ class DataDownloadRepository @Inject constructor(
             downloads to engine.get().downloadCache.keys
         }
         val byId = index.associateBy { it.request.id }
-        val known = rows.mapTo(HashSet()) { downloadId(it.ownerId, it.trackHash) }
-
-        index.filter { it.request.id !in known }.forEach { downloadManager.removeDownload(it.request.id) }
-
+        val expected = rows.mapTo(HashSet()) { downloadId(it.ownerId, it.trackHash, it.quality) }
+        val rowsByTrack = rows.associateBy { it.ownerId to it.trackHash }
         var unfinished = false
+
+        for (download in index) {
+            val id = download.request.id
+            if (id in expected) continue
+            val parts = parseDownloadId(id)
+            val row = parts?.let { rowsByTrack[it.ownerId to it.trackHash] }
+            // Anything else here is either a file without a row, or a better copy of a finished download.
+            if (row == null || parts.quality != download.quality()) {
+                downloadManager.removeDownload(id)
+                continue
+            }
+            when (download.state) {
+                Download.STATE_COMPLETED ->
+                    finishUpgrade(row, parts.quality, DownloadState.COMPLETED, download.bytesDownloaded)
+                Download.STATE_FAILED -> downloadManager.removeDownload(id)
+                else -> if (owner != null && row.ownerId == owner.id) unfinished = true
+            }
+        }
+
         for (row in rows) {
-            val id = downloadId(row.ownerId, row.trackHash)
+            val id = downloadId(row.ownerId, row.trackHash, row.quality)
             val mine = owner != null && row.ownerId == owner.id
             val download = byId[id]
             val fileMissing = download == null ||
@@ -497,7 +654,7 @@ class DataDownloadRepository @Inject constructor(
                     dao.updateState(row.ownerId, row.trackHash, DownloadState.QUEUED.name, 0, null, null)
                 }
                 if (mine) {
-                    downloadManager.addDownload(request(owner!!, row.trackHash, row.filepath, row.quality))
+                    downloadManager.addDownload(request(owner!!, row.trackHash, row.filepath, row.quality, row.title))
                     unfinished = true
                 }
                 continue
@@ -508,7 +665,10 @@ class DataDownloadRepository @Inject constructor(
             ) {
                 // Left half done by a previous run: a transcode can't be resumed, so it starts over.
                 downloadManager.removeDownload(id)
-                downloadManager.addDownload(request(owner!!, row.trackHash, row.filepath, row.quality), download.stopReason)
+                downloadManager.addDownload(
+                    request(owner!!, row.trackHash, row.filepath, row.quality, row.title),
+                    download.stopReason
+                )
                 unfinished = true
                 continue
             }
@@ -532,7 +692,9 @@ class DataDownloadRepository @Inject constructor(
             if (download.stopReason != stopReason) downloadManager.setStopReason(id, stopReason)
             if (mine && (state == DownloadState.QUEUED || state == DownloadState.DOWNLOADING)) unfinished = true
         }
-        if (unfinished) startService()
+        index.forEach(::rememberSettledProgress)
+        if (unfinished) keepDownloading()
+        retryFailed(automatic = true)
         if (owner != null) {
             val finished = rows.filter { it.ownerId == owner.id && it.state == DownloadState.COMPLETED.name }
             scope.launch(Dispatchers.IO) { saveExtras(owner.id, finished.map { it.trackHash }) }
@@ -555,6 +717,21 @@ class DataDownloadRepository @Inject constructor(
 
     // The app is usually in the foreground when downloads are added; if it isn't, the service
     // can't start and downloads simply run for as long as the app stays alive.
+    /** Keeps unfinished downloads going: the service while the app is around, background work after that. */
+    private fun keepDownloading() {
+        startService()
+        scope.launch {
+            DownloadResumeWorker.schedule(context, appSettingsRepository.downloadWifiOnly.first(), replace = false)
+        }
+    }
+
+    override suspend fun awaitDownloadsFinished() {
+        manager.await()
+        ownedRows.first { (_, rows) ->
+            rows.none { it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name }
+        }
+    }
+
     private fun startService() {
         try {
             DownloadService.start(context, SwingDownloadService::class.java)
@@ -563,16 +740,28 @@ class DataDownloadRepository @Inject constructor(
         }
     }
 
-    private fun request(owner: DownloadOwner, trackHash: String, filepath: String, quality: String): DownloadRequest {
-        val id = downloadId(owner.id, trackHash)
+    private fun request(
+        owner: DownloadOwner,
+        trackHash: String,
+        filepath: String,
+        quality: String,
+        title: String
+    ): DownloadRequest {
+        val id = downloadId(owner.id, trackHash, quality)
         val path = Uri.encode(filepath)
-        val uri = if (quality == DownloadBookkeeping.QUALITY_ORIGINAL) {
+        val uri = if (quality == QUALITY_ORIGINAL) {
             "${owner.baseUrl}file/$trackHash/legacy?filepath=$path"
         } else {
             "${owner.baseUrl}file/$trackHash?filepath=$path&$QUALITY_PARAMETER=$quality"
         }
-        return DownloadRequest.Builder(id, uri.toUri()).setCustomCacheKey(id).build()
+        // The title rides along for the progress notification.
+        return DownloadRequest.Builder(id, uri.toUri())
+            .setCustomCacheKey(id)
+            .setData(title.toByteArray())
+            .build()
     }
+
+    private fun Download.quality(): String = request.uri.getQueryParameter(QUALITY_PARAMETER) ?: QUALITY_ORIGINAL
 
     private fun Download.isTranscode(): Boolean = request.uri.getQueryParameter(QUALITY_PARAMETER) != null
 
@@ -692,6 +881,7 @@ class DataDownloadRepository @Inject constructor(
 
     private companion object {
         const val QUALITY_PARAMETER = "quality"
+        val QUALITIES = listOf(QUALITY_ORIGINAL, "320", "256", "192", "128", "96")
         const val SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000L
         const val SYNC_FETCH_LIMIT = 100_000
         const val STOP_REASON_USER = 1

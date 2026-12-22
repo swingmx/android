@@ -16,4 +16,8 @@ interface FolderUiEvent {
     data class ToggleTrackFavorite(val trackHash: String, val isFavorite: Boolean) : FolderUiEvent
 
     data class OnDownloadClicked(val folder: Folder) : FolderUiEvent
+
+    data class OnLoadFailed(val path: String, val error: Throwable) : FolderUiEvent
+
+    data class OnLoadSucceeded(val path: String) : FolderUiEvent
 }

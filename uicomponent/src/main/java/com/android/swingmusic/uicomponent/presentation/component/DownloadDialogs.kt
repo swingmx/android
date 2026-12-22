@@ -1,5 +1,15 @@
 package com.android.swingmusic.uicomponent.presentation.component
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -67,6 +77,59 @@ fun NotEnoughStorageDialog(
         title = { Text(text = "Not enough storage") },
         text = { Text(text = "This download needs about $needed and $free is free. Free up some space and try again.") },
         confirmButton = { TextButton(onClick = onDismiss) { Text(text = "OK") } }
+    )
+}
+
+/**
+ * Asks before stopping a running download, showing how far it got. [progress] (0..1) fills the
+ * bar; without it the bar shows [completedCount] of [totalCount].
+ */
+@Composable
+fun StopDownloadDialog(
+    name: String,
+    completedCount: Int,
+    totalCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    progress: Float? = null
+) {
+    val fraction = (progress ?: if (totalCount > 0) completedCount.toFloat() / totalCount else 0F).coerceIn(0F, 1F)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Stop downloading?") },
+        text = {
+            Column {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+                    strokeCap = StrokeCap.Round
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (totalCount > 1) "$completedCount of $totalCount songs" else "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1F)
+                    )
+                    Text(
+                        text = if (totalCount > 1) "Downloaded songs are kept" else "Resume anytime",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Stop") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep downloading") } }
     )
 }
 

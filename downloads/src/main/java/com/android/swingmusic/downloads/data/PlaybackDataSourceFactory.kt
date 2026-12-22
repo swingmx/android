@@ -19,12 +19,13 @@ class DownloadedTracks @Inject constructor() {
     @Volatile
     private var ownerId: String? = null
 
+    /** Finished downloads: track hash to the quality of the copy on the device. */
     @Volatile
-    private var completed: Set<String> = emptySet()
+    private var completed: Map<String, String> = emptyMap()
 
     private val loaded = CountDownLatch(1)
 
-    fun update(ownerId: String?, completed: Set<String>) {
+    fun update(ownerId: String?, completed: Map<String, String>) {
         this.ownerId = ownerId
         this.completed = completed
         loaded.countDown()
@@ -35,7 +36,7 @@ class DownloadedTracks @Inject constructor() {
         // Right after a cold start the list may still be loading; playback can wait a moment for it.
         loaded.await(2, TimeUnit.SECONDS)
         val owner = ownerId ?: return null
-        return if (trackHash in completed) downloadId(owner, trackHash) else null
+        return completed[trackHash]?.let { downloadId(owner, trackHash, it) }
     }
 }
 

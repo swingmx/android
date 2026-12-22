@@ -64,6 +64,10 @@ internal class DownloadsViewModel @Inject constructor(
             DownloadsUiEvent.OnGroupPlayClicked -> playOpenGroup(0, shuffle = false)
             DownloadsUiEvent.OnGroupShuffleClicked -> playOpenGroup(0, shuffle = true)
             is DownloadsUiEvent.OnGroupTrackClicked -> playOpenGroup(event.index, shuffle = false)
+            is DownloadsUiEvent.OnResumeGroupClicked -> change {
+                downloadRepository.resumeGroup(event.groupId)
+            }
+
             is DownloadsUiEvent.OnRemoveGroupClicked -> updateUiState {
                 copy(groupPendingRemoval = groups.firstOrNull { it.group.id == event.groupId }?.group)
             }
@@ -96,19 +100,35 @@ internal class DownloadsViewModel @Inject constructor(
                 downloadRepository.observeGroups(),
                 downloadRepository.observeTotalBytes(),
                 downloadRepository.observeWaitingFor(),
-            ) { downloads, groups, totalBytes, waitingFor ->
-                val finished = downloads.filter { it.state == DownloadState.COMPLETED }
+                downloadRepository.observeStatus(),
+            ) { downloads, groups, totalBytes, waitingFor, statuses ->
+                val (finished, unfinished) = downloads.partition { it.state == DownloadState.COMPLETED }
                 val finishedTracks = finished.map { it.track }
+                val allTracks = downloads.map { it.track }
+                val resumable = unfinished
+                    .filter { it.state == DownloadState.PAUSED || it.state == DownloadState.FAILED }
+                    .mapTo(HashSet()) { it.track.trackHash }
                 val grouped = groups.flatMapTo(HashSet()) { it.trackHashes }
                 val observed: DownloadsUiState.() -> DownloadsUiState = {
                     copy(
                         isLoading = false,
                         tracks = finishedTracks,
                         totalBytes = totalBytes,
-                        groups = groups.map { DownloadedGroup(it, DownloadBookkeeping.ordered(finishedTracks, it)) },
+                        groups = groups.map { group ->
+                            DownloadedGroup(
+                                group = group,
+                                tracks = DownloadBookkeeping.ordered(finishedTracks, group),
+                                allTracks = DownloadBookkeeping.ordered(allTracks, group),
+                                canResume = group.trackHashes.any { it in resumable }
+                            )
+                        },
                         looseTracks = finished
                             .filter { it.pinned && it.track.trackHash !in grouped }
                             .map { it.track },
+                        unfinishedLooseTracks = unfinished
+                            .filter { it.pinned && it.track.trackHash !in grouped }
+                            .map { it.track },
+                        statuses = statuses,
                         activeCount = downloads.count {
                             it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING
                         },

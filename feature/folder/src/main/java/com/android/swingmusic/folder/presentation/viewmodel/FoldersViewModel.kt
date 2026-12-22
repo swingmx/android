@@ -2,6 +2,7 @@ package com.android.swingmusic.folder.presentation.viewmodel
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,8 @@ import com.android.swingmusic.core.domain.model.FoldersAndTracksRequest
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.downloads.domain.DownloadGroup
 import com.android.swingmusic.downloads.domain.DownloadGroupKind
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.folder.domain.FolderRepository
 import com.android.swingmusic.folder.presentation.event.FolderUiEffect
 import com.android.swingmusic.folder.presentation.event.FolderUiEvent
@@ -31,13 +34,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 import javax.inject.Inject
 
 @HiltViewModel
 class FoldersViewModel @Inject constructor(
     private val folderRepository: FolderRepository,
     private val playerRepository: PlayerRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val downloadRepository: DownloadRepository
 ) : ViewModel() {
     val homeDir: Folder = Folder(
         path = "\$home",
@@ -91,6 +96,15 @@ class FoldersViewModel @Inject constructor(
     /** The folder whose complete track list is being fetched for a download, if any. */
     val preparingDownloadPath: State<String?> = _preparingDownloadPath
 
+    private val downloadedTracks: MutableState<List<Track>> = mutableStateOf(emptyList())
+    private val isOffline: MutableState<Boolean> = mutableStateOf(false)
+    private var unreachablePath: String? = null
+
+    /** What the downloads hold for the current folder while the server can't be reached, else null. */
+    internal val offlineContent: State<OfflineFolderContent?> = derivedStateOf {
+        if (isOffline.value) offlineContentOf(_currentFolder.value.path) else null
+    }
+
     private fun normalizeFolderPath(path: String): String = path.trimEnd('/')
 
     fun saveScrollPosition(path: String, index: Int, offset: Int) {
@@ -101,6 +115,14 @@ class FoldersViewModel @Inject constructor(
         folderScrollPositions[normalizeFolderPath(path)]
 
     init {
+        viewModelScope.launch {
+            downloadRepository.observeTracks().collect { downloads ->
+                downloadedTracks.value = downloads
+                    .filter { it.state == DownloadState.COMPLETED }
+                    .map { it.track }
+                enterOfflineIfUnreachable()
+            }
+        }
         viewModelScope.launch {
             // This VM is activity-scoped and may be created before login. Fetching without
             // credentials would cache a Pager built with a null base URL/token that keeps
@@ -219,15 +241,54 @@ class FoldersViewModel @Inject constructor(
         return paths
     }
 
+    private fun offlineRoot(): String? = offlineRootPath(downloadedTracks.value.map { it.folder })
+
+    private fun offlineContentOf(path: String): OfflineFolderContent {
+        val offlinePath = if (path == homeDir.path) offlineRoot() else path
+        return offlinePath?.let { offlineFolderContent(it, downloadedTracks.value) }
+            ?: OfflineFolderContent(emptyList(), emptyList())
+    }
+
+    private fun navigationPathsTo(path: String): List<Folder> =
+        if (isOffline.value) listOf(homeDir) + offlineNavFolders(offlineRoot(), path)
+        else buildNavigationPaths(path)
+
+    private fun isCurrentPath(path: String): Boolean =
+        normalizeFolderPath(path) == normalizeFolderPath(_currentFolder.value.path)
+
+    private fun enterOfflineIfUnreachable() {
+        val current = _currentFolder.value
+        if (isOffline.value || unreachablePath != normalizeFolderPath(current.path)) return
+        if (offlineContentOf(current.path).isEmpty) return
+        isOffline.value = true
+        rebuildNavPaths()
+    }
+
+    private fun leaveOffline() {
+        isOffline.value = false
+        rebuildNavPaths()
+    }
+
+    private fun rebuildNavPaths() {
+        val current = _currentFolder.value
+        if (current.path == homeDir.path) return
+        _navPaths.value = navigationPathsTo(current.path)
+        _currentFolder.value = _navPaths.value.lastOrNull() ?: current
+    }
+
     private fun getFoldersContentPaging(path: String, forceRefresh: Boolean = false) {
         val key = normalizeFolderPath(path)
+        unreachablePath = null
         if (forceRefresh) {
             pathFlowCache.remove(key)
             updatedTrackFavorites.update { emptyMap() }
+        } else if (isOffline.value) {
+            // A cached flow would replay the failure instead of asking the server again
+            pathFlowCache.remove(key)
         }
 
         pathFlowCache[key]?.let { cachedFlow ->
-            _foldersContentPaging.value = FoldersContentPagingState(pagingContent = cachedFlow)
+            _foldersContentPaging.value = FoldersContentPagingState(pagingContent = cachedFlow, path = key)
             return
         }
 
@@ -253,7 +314,7 @@ class FoldersViewModel @Inject constructor(
                 }
 
             pathFlowCache[key] = newFlow
-            _foldersContentPaging.value = FoldersContentPagingState(pagingContent = newFlow)
+            _foldersContentPaging.value = FoldersContentPagingState(pagingContent = newFlow, path = key)
         }
     }
 
@@ -278,7 +339,7 @@ class FoldersViewModel @Inject constructor(
                 if (existingFolder != null) {
                     _currentFolder.value = existingFolder
                 } else {
-                    _navPaths.value = buildNavigationPaths(event.folder.path)
+                    _navPaths.value = navigationPathsTo(event.folder.path)
                     _currentFolder.value = _navPaths.value.lastOrNull() ?: event.folder
                 }
             }
@@ -308,6 +369,17 @@ class FoldersViewModel @Inject constructor(
             }
 
             is FolderUiEvent.OnDownloadClicked -> download(event.folder)
+
+            is FolderUiEvent.OnLoadFailed -> {
+                if (isCurrentPath(event.path) && event.error.isServerUnreachable()) {
+                    unreachablePath = normalizeFolderPath(event.path)
+                    enterOfflineIfUnreachable()
+                }
+            }
+
+            is FolderUiEvent.OnLoadSucceeded -> {
+                if (isOffline.value && isCurrentPath(event.path)) leaveOffline()
+            }
         }
     }
 
@@ -398,5 +470,82 @@ internal suspend fun fetchAllFolderTracks(
         // An empty page ends the folder; a page of nothing new means the server ignored the offset
         if (page.isEmpty() || tracks.size == known) return tracks.values.toList()
         start += page.size
+    }
+}
+
+private fun Throwable.isServerUnreachable(): Boolean {
+    val httpError = generateSequence(this) { it.cause }.filterIsInstance<HttpException>().firstOrNull()
+    return httpError == null || httpError.code() >= 500
+}
+
+/** A folder as the downloads know it: the downloaded tracks in it and the subfolders that hold some. */
+internal data class OfflineFolderContent(val folders: List<Folder>, val tracks: List<Track>) {
+    val isEmpty: Boolean get() = folders.isEmpty() && tracks.isEmpty()
+}
+
+private fun pathSegments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
+
+private fun joinPath(absolute: Boolean, segments: List<String>): String =
+    (if (absolute) "/" else "") + segments.joinToString("/")
+
+/**
+ * The folder whose children stand in for the server's root directories, which aren't known
+ * offline: the deepest folder that every one of [trackFolders] lies in. When tracks sit right in
+ * that folder its parent is taken, so that the folder itself is listed. Null without downloads.
+ */
+internal fun offlineRootPath(trackFolders: Collection<String>): String? {
+    val folders = trackFolders.map(::pathSegments).distinct()
+    if (folders.isEmpty()) return null
+    val common = folders.reduce { shared, folder ->
+        shared.zip(folder).takeWhile { (a, b) -> a == b }.map { it.first }
+    }
+    val root = if (common.isNotEmpty() && common in folders) common.dropLast(1) else common
+    return joinPath(trackFolders.first().startsWith("/"), root)
+}
+
+/** What [tracks] hold for the folder [path]: its own tracks, and its subfolders with their downloaded counts. */
+internal fun offlineFolderContent(path: String, tracks: List<Track>): OfflineFolderContent {
+    val base = pathSegments(path)
+    val inside = tracks
+        .map { pathSegments(it.folder) to it }
+        .filter { (folder, _) -> folder.size >= base.size && folder.subList(0, base.size) == base }
+    val folders = inside
+        .filter { (folder, _) -> folder.size > base.size }
+        .groupBy { (folder, _) -> folder[base.size] }
+        .map { (name, members) ->
+            Folder(
+                name = name,
+                path = joinPath(members.first().second.folder.startsWith("/"), base + name),
+                trackCount = members.count { (folder, _) -> folder.size == base.size + 1 },
+                folderCount = members
+                    .filter { (folder, _) -> folder.size > base.size + 1 }
+                    .distinctBy { (folder, _) -> folder[base.size + 1] }
+                    .size,
+                isSym = false
+            )
+        }
+        .sortedBy { it.name.lowercase() }
+    val ownTracks = inside
+        .filter { (folder, _) -> folder.size == base.size }
+        .map { it.second }
+        .sortedBy { it.filepath.lowercase() }
+    return OfflineFolderContent(folders, ownTracks)
+}
+
+/** The folders from the offline root ([rootPath], see [offlineRootPath]) down to [targetPath]. */
+internal fun offlineNavFolders(rootPath: String?, targetPath: String): List<Folder> {
+    val target = pathSegments(targetPath)
+    if (target.isEmpty()) return emptyList()
+    val root = rootPath?.let(::pathSegments)
+    val isUnderRoot = root != null && target.size > root.size && target.subList(0, root.size) == root
+    val firstDepth = if (isUnderRoot) root!!.size + 1 else target.size
+    return (firstDepth..target.size).map { depth ->
+        Folder(
+            name = target[depth - 1],
+            path = joinPath(targetPath.startsWith("/"), target.take(depth)),
+            trackCount = 0,
+            folderCount = 0,
+            isSym = false
+        )
     }
 }

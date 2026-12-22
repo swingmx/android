@@ -18,6 +18,7 @@ import com.android.swingmusic.downloads.domain.DownloadStatus
 import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
 import com.android.swingmusic.downloads.domain.asGroupStatus
 import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.groupDownloadCounts
 import com.android.swingmusic.downloads.presentation.groupDownloadStatus
 import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.playlist.domain.toPlaylistTarget
@@ -28,6 +29,7 @@ import com.android.swingmusic.uicomponent.presentation.component.GroupDownloadBu
 import com.android.swingmusic.uicomponent.presentation.component.LargeDownloadDialog
 import com.android.swingmusic.uicomponent.presentation.component.MobileDataDownloadDialog
 import com.android.swingmusic.uicomponent.presentation.component.NotEnoughStorageDialog
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 
@@ -68,7 +70,8 @@ internal fun TrackMenu(
             bottomSheetItems = trackMenuItems(
                 track,
                 removeFromPlaylist = onRemoveFromPlaylist != null,
-                download = downloadStatuses[track.trackHash].toMenuOption()
+                download = downloadStatuses[track.trackHash].toMenuOption(),
+                upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
             ),
             onHideBottomSheet = { visible ->
                 if (!visible) {
@@ -86,6 +89,10 @@ internal fun TrackMenu(
                     BottomSheetAction.RemoveFromPlaylist -> onRemoveFromPlaylist?.invoke()
                     BottomSheetAction.Download -> startDownload { trackDownloadsViewModel.download(sheetTrack) }
                     BottomSheetAction.RemoveDownload -> trackDownloadsViewModel.remove(sheetTrack.trackHash)
+                    BottomSheetAction.UpgradeDownload -> {
+                        trackDownloadsViewModel.upgradeQuality(sheetTrack.trackHash)
+                        onMessage(UPGRADE_DOWNLOAD_MESSAGE)
+                    }
                     else -> Unit
                 }
             },
@@ -126,6 +133,7 @@ internal fun GroupDownloadControl(
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val prompt by viewModel.groupDownloadPrompt.collectAsStateWithLifecycle()
+    val (completedCount, totalCount) = groupDownloadCounts(group.id, groups, statuses)
 
     GroupDownloadButton(
         state = if (preparing) {
@@ -135,8 +143,11 @@ internal fun GroupDownloadControl(
         },
         name = group.name,
         onDownload = onDownload,
+        onStop = { viewModel.stopGroup(group.id) },
         onRemove = { viewModel.removeGroup(group.id) },
-        enabled = !preparing
+        enabled = !preparing,
+        completedCount = completedCount,
+        totalCount = totalCount
     )
 
     when (val current = prompt) {
@@ -167,6 +178,7 @@ internal fun DownloadStatus?.toIndicator(): DownloadIndicator = asGroupStatus().
 private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
     DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
     is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    is DownloadGroupStatus.Partial -> DownloadIndicator.Partial(progress)
     DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
     is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }

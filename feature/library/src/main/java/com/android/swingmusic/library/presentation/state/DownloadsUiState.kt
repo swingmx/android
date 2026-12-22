@@ -4,15 +4,21 @@ import androidx.compose.runtime.Immutable
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.downloads.domain.DownloadGroup
 import com.android.swingmusic.downloads.domain.DownloadGroupKind
+import com.android.swingmusic.downloads.domain.DownloadStatus
 import com.android.swingmusic.downloads.domain.DownloadWait
 import java.text.NumberFormat
 import java.util.Locale
 
-/** A downloaded group with its finished tracks in display order. */
+/**
+ * A downloaded group with its finished [tracks] in display order. [allTracks] also holds the ones
+ * that are on their way, stopped or failed, and [canResume] says some are stopped or failed.
+ */
 @Immutable
 internal data class DownloadedGroup(
     val group: DownloadGroup,
     val tracks: List<Track> = emptyList(),
+    val allTracks: List<Track> = tracks,
+    val canResume: Boolean = false,
 ) {
     val trackCount: Int = group.trackHashes.distinct().size
 
@@ -50,6 +56,10 @@ internal data class DownloadsUiState(
     val groups: List<DownloadedGroup> = emptyList(),
     /** Finished tracks downloaded on their own that no group contains. */
     val looseTracks: List<Track> = emptyList(),
+    /** Tracks downloaded on their own that are on their way, stopped or failed. */
+    val unfinishedLooseTracks: List<Track> = emptyList(),
+    /** By track hash, for every track that is downloaded or on its way. */
+    val statuses: Map<String, DownloadStatus> = emptyMap(),
 
     /** Queued or downloading. */
     val activeCount: Int = 0,

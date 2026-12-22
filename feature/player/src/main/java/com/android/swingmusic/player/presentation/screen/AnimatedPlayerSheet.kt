@@ -2,7 +2,7 @@
 
 package com.android.swingmusic.player.presentation.screen
 
-import android.widget.Toast
+import com.android.swingmusic.downloads.domain.DownloadBookkeeping
 import com.android.swingmusic.playlist.presentation.screen.AddToPlaylistSheet
 import com.android.swingmusic.playlist.domain.toPlaylistTarget
 import androidx.activity.compose.BackHandler
@@ -66,6 +66,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.android.swingmusic.uicomponent.presentation.component.TrackDownloadMark
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.material3.Icon
@@ -226,6 +228,12 @@ fun AnimatedPlayerSheet(
 
     val coroutineScope = rememberCoroutineScope()
 
+    val showMessage: (String) -> Unit = { message ->
+
+        coroutineScope.launch { snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short) }
+
+    }
+
     // Peek height: 0 when no track, otherwise bottom nav + image size + paddings
     val calculatedPeekHeight = if (playingTrack != null) {
         paddingValues.calculateBottomPadding() + TOTAL_INITIAL_SIZE + INITIAL_PADDING
@@ -303,6 +311,7 @@ fun AnimatedPlayerSheet(
         sheetContent = {
             if (playingTrack != null) {
                 AnimatedSheetContent(
+                    onShowMessage = showMessage,
                     track = playingTrack,
                     queue = playerUiState.queue,
                     playingTrackIndex = playerUiState.playingTrackIndex,
@@ -400,6 +409,7 @@ fun AnimatedPlayerSheet(
         queueSheetOffset.value < queueInitialOffset - 1f
     ) {
         QueueSheetOverlay(
+            onShowMessage = showMessage,
             queue = playerUiState.queue,
             source = playerUiState.source,
             playingTrackIndex = playerUiState.playingTrackIndex,
@@ -454,6 +464,7 @@ fun AnimatedPlayerSheet(
 @OptIn(ExperimentalAnimationGraphicsApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun AnimatedSheetContent(
+    onShowMessage: (String) -> Unit,
     track: Track,
     queue: List<Track>,
     playingTrackIndex: Int,
@@ -510,7 +521,8 @@ private fun AnimatedSheetContent(
             bottomSheetItems = trackMenuItems(
                 track,
                 hide = setOf(TrackMenuOption.PlayNext, TrackMenuOption.AddToQueue),
-                download = downloadStatuses.value[track.trackHash].toMenuOption()
+                download = downloadStatuses.value[track.trackHash].toMenuOption(),
+                upgradeTo = downloadStatuses.value[track.trackHash]?.upgradeTo
             ),
             onHideBottomSheet = { showTrackMenu = it },
             onClickSheetItem = { _, action ->
@@ -518,6 +530,11 @@ private fun AnimatedSheetContent(
                     is BottomSheetAction.AddToPlaylist -> showAddToPlaylist = true
                     is BottomSheetAction.Download -> startDownload { trackDownloadsViewModel.download(track) }
                     is BottomSheetAction.RemoveDownload -> trackDownloadsViewModel.remove(track.trackHash)
+                    is BottomSheetAction.UpgradeDownload -> {
+                        trackDownloadsViewModel.upgradeQuality(track.trackHash)
+                        onShowMessage(UPGRADE_DOWNLOAD_MESSAGE)
+                    }
+
                     is BottomSheetAction.GotoAlbum -> {
                         onGotoAlbum(track.albumHash)
                         collapseSheet()
@@ -540,7 +557,6 @@ private fun AnimatedSheetContent(
     }
 
     if (showAddToPlaylist) {
-        val context = LocalContext.current
         AddToPlaylistSheet(
             target = track.toPlaylistTarget(),
             baseUrl = baseUrl,
@@ -549,7 +565,7 @@ private fun AnimatedSheetContent(
                 showTrackMenu = true
             },
             onDismiss = { showAddToPlaylist = false },
-            onDone = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+            onDone = onShowMessage
         )
     }
     val configuration = LocalConfiguration.current
@@ -637,14 +653,19 @@ private fun AnimatedSheetContent(
         onProgressChange(progress.value)
     }
 
-    // Track info for file type badge
-    val fileType by remember(track.filepath) {
-        derivedStateOf {
-            track.filepath.substringAfterLast(".").uppercase(Locale.ROOT)
-        }
-    }
+    // A finished download is what plays, and it is an MP3 unless the original file was fetched
+    val playingDownload = downloadStatuses.value[track.trackHash]
+        ?.takeIf { it.state == DownloadState.COMPLETED }
+    val downloadedBitrate = playingDownload?.quality?.takeIf { it != DownloadBookkeeping.QUALITY_ORIGINAL }
 
-    val fileTypeTextColor = when (track.bitrate) {
+    val fileType = if (downloadedBitrate != null) {
+        "MP3"
+    } else {
+        track.filepath.substringAfterLast(".").uppercase(Locale.ROOT)
+    }
+    val bitrateText = downloadedBitrate ?: track.bitrate.toString()
+
+    val fileTypeTextColor = when (downloadedBitrate?.toIntOrNull() ?: track.bitrate) {
         in 321..1023 -> Color(0XFF33FFEE)
         in 1024..Int.MAX_VALUE -> Color(0XFFEFE143)
         else -> MaterialTheme.colorScheme.onSurface
@@ -1005,36 +1026,44 @@ private fun AnimatedSheetContent(
 
                                     Spacer(modifier = Modifier.height(6.dp))
 
-                                    LazyRow(modifier = Modifier.fillMaxWidth()) {
-                                        track.trackArtists.forEachIndexed { index, trackArtist ->
-                                            item {
-                                                Text(
-                                                    modifier = Modifier.clickable(
-                                                        onClick = {
-                                                            onClickArtist(trackArtist.artistHash)
-                                                            coroutineScope.launch {
-                                                                bottomSheetState.bottomSheetState.partialExpand()
-                                                            }
-                                                        },
-                                                        indication = null,
-                                                        interactionSource = remember { MutableInteractionSource() }
-                                                    ),
-                                                    text = trackArtist.name,
-                                                    maxLines = 1,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(
-                                                        alpha = .84f
-                                                    ),
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (index != track.trackArtists.lastIndex) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (playingDownload != null) {
+                                            TrackDownloadMark(
+                                                state = DownloadIndicator.Downloaded,
+                                                modifier = Modifier.padding(end = 4.dp)
+                                            )
+                                        }
+                                        LazyRow(modifier = Modifier.fillMaxWidth()) {
+                                            track.trackArtists.forEachIndexed { index, trackArtist ->
+                                                item {
                                                     Text(
-                                                        text = ", ",
+                                                        modifier = Modifier.clickable(
+                                                            onClick = {
+                                                                onClickArtist(trackArtist.artistHash)
+                                                                coroutineScope.launch {
+                                                                    bottomSheetState.bottomSheetState.partialExpand()
+                                                                }
+                                                            },
+                                                            indication = null,
+                                                            interactionSource = remember { MutableInteractionSource() }
+                                                        ),
+                                                        text = trackArtist.name,
+                                                        maxLines = 1,
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurface.copy(
                                                             alpha = .84f
-                                                        )
+                                                        ),
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
+                                                    if (index != track.trackArtists.lastIndex) {
+                                                        Text(
+                                                            text = ", ",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                                alpha = .84f
+                                                            )
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1362,7 +1391,7 @@ private fun AnimatedSheetContent(
                                         color = fileTypeTextColor
                                     )
                                     Text(
-                                        text = "${track.bitrate} Kbps",
+                                        text = "$bitrateText Kbps",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = fileTypeTextColor
@@ -1446,6 +1475,7 @@ private fun AnimatedSheetContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheetOverlay(
+    onShowMessage: (String) -> Unit,
     queue: List<Track>,
     source: QueueSource,
     playingTrackIndex: Int,
@@ -1579,7 +1609,6 @@ private fun QueueSheetOverlay(
     }
 
     // Track menu bottom sheet
-    val context = LocalContext.current
     playlistTrack?.let { track ->
         AddToPlaylistSheet(
             target = track.toPlaylistTarget(),
@@ -1589,7 +1618,7 @@ private fun QueueSheetOverlay(
                 showTrackBottomSheet = true
             },
             onDismiss = { playlistTrack = null },
-            onDone = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+            onDone = onShowMessage
         )
     }
 
@@ -1605,7 +1634,8 @@ private fun QueueSheetOverlay(
                     track,
                     hide = setOf(TrackMenuOption.AddToQueue),
                     removeFromQueue = true,
-                    download = downloadStatuses.value[track.trackHash].toMenuOption()
+                    download = downloadStatuses.value[track.trackHash].toMenuOption(),
+                    upgradeTo = downloadStatuses.value[track.trackHash]?.upgradeTo
                 ),
                 onHideBottomSheet = { showTrackBottomSheet = it },
                 onClickSheetItem = { sheetTrack, sheetAction ->
@@ -1629,6 +1659,11 @@ private fun QueueSheetOverlay(
 
                         is BottomSheetAction.RemoveDownload ->
                             trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
+                        is BottomSheetAction.UpgradeDownload -> {
+                            trackDownloadsViewModel.upgradeQuality(sheetTrack.trackHash)
+                            onShowMessage(UPGRADE_DOWNLOAD_MESSAGE)
+                        }
 
                         is BottomSheetAction.PlayNext -> onPlayNext(sheetTrack)
                         is BottomSheetAction.RemoveFromQueue -> clickedIndex?.let(onRemoveQueueItem)
@@ -1937,5 +1972,6 @@ private fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state
     null -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
-    DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> DownloadIndicator.InProgress(progress)
+    DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)
+    DownloadState.PAUSED -> DownloadIndicator.Partial(progress ?: 0f)
 }
