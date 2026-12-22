@@ -44,6 +44,10 @@ interface AppSettingsRepository {
     val downloadQuality: Flow<String>
     suspend fun setDownloadQuality(quality: String)
 
+    /** Most space, in MB, that streamed songs may keep for replays; 0 keeps none. Read when the app starts. */
+    val streamCacheMb: Flow<Int>
+    suspend fun setStreamCacheMb(megabytes: Int)
+
     val repeatMode: Flow<RepeatMode>
     suspend fun setRepeatMode(mode: RepeatMode)
     suspend fun setSearchOnBrandColours(enabled: Boolean)

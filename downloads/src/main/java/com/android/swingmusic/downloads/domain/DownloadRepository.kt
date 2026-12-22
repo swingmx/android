@@ -19,6 +19,11 @@ interface DownloadRepository {
     /** Whether the server can transcode, i.e. whether a download quality other than original has any effect. */
     fun observeCanTranscode(): Flow<Boolean>
 
+    /** Bytes used by songs kept from streaming. */
+    suspend fun streamCacheBytes(): Long
+
+    suspend fun clearStreamCache()
+
     /** Bytes used by finished downloads. */
     fun observeTotalBytes(): Flow<Long>
 
@@ -41,6 +46,12 @@ interface DownloadRepository {
     suspend fun resumeAll()
 
     suspend fun retryFailed()
+
+    /**
+     * Refreshes the name, image and page snapshot of a group that is already downloaded, e.g. when
+     * its page was just loaded from the server. Does nothing for a group that isn't downloaded.
+     */
+    suspend fun updateGroupInfo(group: DownloadGroup)
 
     /** A synced group follows the server: tracks added there are downloaded, removed ones are dropped. */
     suspend fun setAutoSync(groupId: String, enabled: Boolean)

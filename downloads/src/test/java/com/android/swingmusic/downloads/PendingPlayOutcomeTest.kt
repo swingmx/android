@@ -46,7 +46,7 @@ class PendingPlayOutcomeTest {
 
     @Test
     fun `group artwork paths depend on the kind of group`() {
-        assertEquals(listOf("img/playlist/p.webp"), OfflineImageStore.groupImagePaths(DownloadGroupKind.PLAYLIST, "p.webp"))
+        assertEquals(listOf("img/mix/medium/m.webp"), OfflineImageStore.groupImagePaths(DownloadGroupKind.MIX, "m.webp"))
         assertEquals(3, OfflineImageStore.groupImagePaths(DownloadGroupKind.ARTIST, "x.webp").size)
         assertEquals(
             OfflineImageStore.trackImagePaths("al.webp"),

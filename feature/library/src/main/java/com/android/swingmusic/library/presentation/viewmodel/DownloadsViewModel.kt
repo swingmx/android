@@ -79,6 +79,10 @@ internal class DownloadsViewModel @Inject constructor(
                 copy(groupPendingRemoval = null, showRemoveAllDialog = false)
             }
 
+            is DownloadsUiEvent.OnGroupSyncChanged -> change {
+                downloadRepository.setAutoSync(event.groupId, event.enabled)
+            }
+
             DownloadsUiEvent.OnPauseAllClicked -> change { downloadRepository.pauseAll() }
             DownloadsUiEvent.OnResumeAllClicked -> change { downloadRepository.resumeAll() }
             DownloadsUiEvent.OnRetryFailedClicked -> change { downloadRepository.retryFailed() }

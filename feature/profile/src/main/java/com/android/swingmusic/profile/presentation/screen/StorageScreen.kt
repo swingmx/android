@@ -1,5 +1,7 @@
 package com.android.swingmusic.profile.presentation.screen
 
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -131,11 +133,55 @@ private fun StorageScreenContent(
                     checked = uiState.downloadWifiOnly,
                     onCheckedChange = { onEvent(StorageUiEvent.OnDownloadWifiOnlyChanged(it)) }
                 )
+                if (uiState.canTranscode) {
+                    SettingsGroupDivider(inset = false)
+                    ChoiceRow(
+                        title = "Download quality",
+                        subtitle = "${qualityLabel(uiState.downloadQuality)} · applies to new downloads",
+                        onClick = { onEvent(StorageUiEvent.OnDownloadQualityClicked) }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.size(6.dp))
             SectionLabel("Cache")
             SettingsGroup {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 80.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1F)) {
+                        Text(text = "Streamed songs", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = (uiState.streamCacheBytes?.let { "${formatBytes(it)} · " } ?: "") +
+                                "replays use no data",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    OutlinedButton(
+                        onClick = { onEvent(StorageUiEvent.OnClearStreamCache) },
+                        enabled = !uiState.isClearingStreamCache && (uiState.streamCacheBytes ?: 0L) > 0L,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .3F))
+                    ) {
+                        if (uiState.isClearingStreamCache) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Clear")
+                        }
+                    }
+                }
+                SettingsGroupDivider(inset = false)
+                ChoiceRow(
+                    title = "Streamed songs limit",
+                    subtitle = "${streamCacheLabel(uiState.streamCacheMb)} · a change applies when the app next starts",
+                    onClick = { onEvent(StorageUiEvent.OnStreamCacheLimitClicked) }
+                )
+                SettingsGroupDivider(inset = false)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -169,6 +215,26 @@ private fun StorageScreenContent(
         }
     }
 
+    if (uiState.showDownloadQualityDialog) {
+        ChoiceDialog(
+            title = "Download quality",
+            options = DOWNLOAD_QUALITIES.map { it to qualityLabel(it) },
+            selected = uiState.downloadQuality,
+            onPick = { onEvent(StorageUiEvent.OnDownloadQualityPicked(it)) },
+            onDismiss = { onEvent(StorageUiEvent.OnDownloadQualityDismissed) }
+        )
+    }
+
+    if (uiState.showStreamCacheLimitDialog) {
+        ChoiceDialog(
+            title = "Streamed songs limit",
+            options = STREAM_CACHE_LIMITS_MB.map { it to streamCacheLabel(it) },
+            selected = uiState.streamCacheMb,
+            onPick = { onEvent(StorageUiEvent.OnStreamCacheLimitPicked(it)) },
+            onDismiss = { onEvent(StorageUiEvent.OnStreamCacheLimitDismissed) }
+        )
+    }
+
     if (uiState.showRemoveDownloadsDialog) {
         AlertDialog(
             onDismissRequest = { onEvent(StorageUiEvent.OnRemoveDownloadsDismissed) },
@@ -186,6 +252,69 @@ private fun StorageScreenContent(
             }
         )
     }
+}
+
+private val DOWNLOAD_QUALITIES = listOf("original", "320", "192", "128")
+private val STREAM_CACHE_LIMITS_MB = listOf(0, 250, 500, 1024, 2048)
+
+private fun qualityLabel(quality: String): String =
+    if (quality == "original") "Original" else "MP3 $quality kbps"
+
+private fun streamCacheLabel(megabytes: Int): String = when {
+    megabytes <= 0 -> "Off"
+    megabytes >= 1024 -> "${megabytes / 1024} GB"
+    else -> "$megabytes MB"
+}
+
+@Composable
+private fun ChoiceRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 80.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(text = title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onPick: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                options.forEach { (value, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(value) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = value == selected, onClick = { onPick(value) })
+                        Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

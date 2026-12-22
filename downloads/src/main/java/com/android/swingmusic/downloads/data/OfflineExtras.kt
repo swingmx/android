@@ -73,15 +73,18 @@ class OfflineImageStore @Inject constructor(
             return listOf("img/thumbnail/$name", "img/thumbnail/small/$name", "img/thumbnail/medium/$name")
         }
 
-        /** The images a downloaded group's own page and row show. */
+        /**
+         * The images a downloaded group's own page and row show. A group's image is an artist
+         * image for artists, a mix image for mixes and a track thumbnail for everything else.
+         */
         fun groupImagePaths(kind: DownloadGroupKind, image: String): List<String> {
             val name = image.substringBefore('?')
             if (name.isEmpty()) return emptyList()
             return when (kind) {
-                DownloadGroupKind.PLAYLIST -> listOf("img/playlist/$name")
                 DownloadGroupKind.ARTIST -> listOf("img/artist/$name", "img/artist/small/$name", "img/artist/medium/$name")
                 DownloadGroupKind.MIX -> listOf("img/mix/medium/$name")
-                DownloadGroupKind.ALBUM, DownloadGroupKind.FOLDER, DownloadGroupKind.FAVOURITES -> trackImagePaths(name)
+                DownloadGroupKind.ALBUM, DownloadGroupKind.PLAYLIST, DownloadGroupKind.FOLDER,
+                DownloadGroupKind.FAVOURITES -> trackImagePaths(name)
             }
         }
     }

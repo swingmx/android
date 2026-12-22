@@ -59,6 +59,25 @@ internal class StorageViewModel @Inject constructor(
                 _uiState.update { it.copy(downloadWifiOnly = wifiOnly) }
             }
         }
+        viewModelScope.launch {
+            appSettingsRepository.downloadQuality.collect { quality ->
+                _uiState.update { it.copy(downloadQuality = quality) }
+            }
+        }
+        viewModelScope.launch {
+            downloadRepository.observeCanTranscode().collect { canTranscode ->
+                _uiState.update { it.copy(canTranscode = canTranscode) }
+            }
+        }
+        viewModelScope.launch {
+            appSettingsRepository.streamCacheMb.collect { megabytes ->
+                _uiState.update { it.copy(streamCacheMb = megabytes) }
+            }
+        }
+        viewModelScope.launch {
+            val size = downloadRepository.streamCacheBytes()
+            _uiState.update { it.copy(streamCacheBytes = size) }
+        }
     }
 
     fun onEvent(event: StorageUiEvent) {
@@ -72,6 +91,19 @@ internal class StorageViewModel @Inject constructor(
             StorageUiEvent.OnRemoveDownloadsClicked -> _uiState.update { it.copy(showRemoveDownloadsDialog = true) }
             StorageUiEvent.OnRemoveDownloadsDismissed -> _uiState.update { it.copy(showRemoveDownloadsDialog = false) }
             StorageUiEvent.OnRemoveDownloadsConfirmed -> removeDownloads()
+            StorageUiEvent.OnDownloadQualityClicked -> _uiState.update { it.copy(showDownloadQualityDialog = true) }
+            StorageUiEvent.OnDownloadQualityDismissed -> _uiState.update { it.copy(showDownloadQualityDialog = false) }
+            is StorageUiEvent.OnDownloadQualityPicked -> {
+                _uiState.update { it.copy(showDownloadQualityDialog = false) }
+                viewModelScope.launch { appSettingsRepository.setDownloadQuality(event.quality) }
+            }
+            StorageUiEvent.OnClearStreamCache -> clearStreamCache()
+            StorageUiEvent.OnStreamCacheLimitClicked -> _uiState.update { it.copy(showStreamCacheLimitDialog = true) }
+            StorageUiEvent.OnStreamCacheLimitDismissed -> _uiState.update { it.copy(showStreamCacheLimitDialog = false) }
+            is StorageUiEvent.OnStreamCacheLimitPicked -> {
+                _uiState.update { it.copy(showStreamCacheLimitDialog = false) }
+                viewModelScope.launch { appSettingsRepository.setStreamCacheMb(event.megabytes) }
+            }
         }
     }
 
@@ -91,6 +123,20 @@ internal class StorageViewModel @Inject constructor(
             }
             _uiState.update { it.copy(isRemovingDownloads = false) }
             _uiEffect.trySend(StorageUiEffect.ShowSnackBar(message))
+        }
+    }
+
+    private fun clearStreamCache() {
+        if (_uiState.value.isClearingStreamCache) return
+        val freed = _uiState.value.streamCacheBytes ?: 0L
+        _uiState.update { it.copy(isClearingStreamCache = true) }
+        viewModelScope.launch {
+            downloadRepository.clearStreamCache()
+            val size = downloadRepository.streamCacheBytes()
+            _uiState.update { it.copy(isClearingStreamCache = false, streamCacheBytes = size) }
+            _uiEffect.trySend(
+                StorageUiEffect.ShowSnackBar("Streamed songs cleared · ${formatBytes(freed - size)} freed")
+            )
         }
     }
 

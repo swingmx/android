@@ -65,8 +65,12 @@ class PlaybackDataSourceFactory @Inject constructor(
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    override fun createDataSource(): DataSource =
-        OfflineFirstDataSource(offline.createDataSource(), streaming.createDataSource(), downloadedTracks)
+    override fun createDataSource(): DataSource = OfflineFirstDataSource(
+        offline = offline.createDataSource(),
+        streaming = if (engine.get().streamCacheEnabled) streaming.createDataSource()
+        else engine.get().httpFactory.createDataSource(),
+        downloadedTracks = downloadedTracks
+    )
 }
 
 @OptIn(UnstableApi::class)

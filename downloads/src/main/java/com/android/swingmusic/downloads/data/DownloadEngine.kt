@@ -13,7 +13,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.DownloadManager
 import com.android.swingmusic.auth.data.tokenholder.AuthTokenHolder
 import com.android.swingmusic.auth.domain.repository.AuthRepository
+import com.android.swingmusic.settings.domain.repository.AppSettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -32,7 +34,8 @@ import javax.inject.Singleton
 class DownloadEngine @Inject constructor(
     @ApplicationContext context: Context,
     okHttpClient: OkHttpClient,
-    authRepository: AuthRepository
+    authRepository: AuthRepository,
+    appSettingsRepository: AppSettingsRepository
 ) {
     private val databaseProvider = StandaloneDatabaseProvider(context)
 
@@ -43,10 +46,16 @@ class DownloadEngine @Inject constructor(
         databaseProvider
     )
 
+    // The cache's size is fixed once it is open, so a changed limit applies from the next start.
+    private val streamCacheMb = runBlocking { appSettingsRepository.streamCacheMb.first() }
+
+    /** False when the user turned the stream cache off; streamed songs then aren't kept. */
+    val streamCacheEnabled: Boolean = streamCacheMb > 0
+
     /** Songs kept as they are streamed, oldest dropped first. */
     val streamCache: Cache = SimpleCache(
         File(context.cacheDir, "stream"),
-        LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES),
+        LeastRecentlyUsedCacheEvictor(streamCacheMb.coerceAtLeast(1) * 1024L * 1024L),
         databaseProvider
     )
 
@@ -85,6 +94,5 @@ class DownloadEngine @Inject constructor(
 
     private companion object {
         const val MAX_PARALLEL_DOWNLOADS = 3
-        const val STREAM_CACHE_BYTES = 500L * 1024 * 1024
     }
 }

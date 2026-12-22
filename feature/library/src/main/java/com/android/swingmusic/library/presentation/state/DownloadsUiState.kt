@@ -16,6 +16,10 @@ internal data class DownloadedGroup(
 ) {
     val trackCount: Int = group.trackHashes.distinct().size
 
+    /** Only groups whose track list can change on the server can follow it. */
+    val canSync: Boolean
+        get() = group.kind == DownloadGroupKind.PLAYLIST || group.kind == DownloadGroupKind.FAVOURITES
+
     val subtitle: String
         get() {
             val kind = when (group.kind) {
@@ -31,7 +35,7 @@ internal data class DownloadedGroup(
             } else {
                 songCountLabel(trackCount)
             }
-            return "$kind · $songs"
+            return if (group.autoSync) "$kind · $songs · Synced" else "$kind · $songs"
         }
 }
 

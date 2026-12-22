@@ -77,6 +77,12 @@ class AppSettingsDataRepository @Inject constructor(
 
     override val downloadQuality: Flow<String> = appSettings.getDownloadQuality
 
+    override val streamCacheMb: Flow<Int> = appSettings.getStreamCacheMb
+
+    override suspend fun setStreamCacheMb(megabytes: Int) {
+        appSettings.updateStreamCacheMb(megabytes)
+    }
+
     override suspend fun setDownloadQuality(quality: String) {
         appSettings.updateDownloadQuality(quality)
     }

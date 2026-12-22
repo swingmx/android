@@ -43,6 +43,19 @@ class DownloadGuardTest {
     }
 
     @Test
+    fun `tracks that will be transcoded count at the chosen bitrate`() {
+        val tracks = listOf(track(bitrate = 1500, duration = 100), track(bitrate = 128, duration = 100))
+        assertEquals(
+            192L * 1000 / 8 * 100 + 128L * 1000 / 8 * 100,
+            DownloadGuard.estimatedBytes(tracks, quality = "192", canTranscode = true)
+        )
+        assertEquals(
+            DownloadGuard.estimatedBytes(tracks),
+            DownloadGuard.estimatedBytes(tracks, quality = "192", canTranscode = false)
+        )
+    }
+
+    @Test
     fun `size ignores tracks without a bitrate or duration and doesn't overflow`() {
         assertEquals(0, DownloadGuard.estimatedBytes(listOf(track(0, 200), track(320, 0), track(-1, 200))))
         val lossless = List(5_000) { track(bitrate = 9_216, duration = 3_600) }

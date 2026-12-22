@@ -168,6 +168,8 @@ class DataDownloadRepository @Inject constructor(
                 }
             }
             ownerProvider.owner.collectLatest { owner ->
+                // What one user streamed isn't kept for the next.
+                if (owner == null) clearStreamCache()
                 reconcile(downloadManager, owner)
                 canTranscode.value = owner != null && serverCanTranscode(owner)
                 syncGroups()
@@ -201,6 +203,15 @@ class DataDownloadRepository @Inject constructor(
     override fun observeWaitingFor(): Flow<DownloadWait?> = waitingFor
 
     override fun observeCanTranscode(): Flow<Boolean> = canTranscode
+
+    override suspend fun streamCacheBytes(): Long = withContext(Dispatchers.IO) {
+        engine.get().streamCache.cacheSpace
+    }
+
+    override suspend fun clearStreamCache() = withContext(Dispatchers.IO) {
+        val cache = engine.get().streamCache
+        cache.keys.toList().forEach { cache.removeResource(it) }
+    }
 
     override fun observeTracks(): Flow<List<DownloadedTrack>> =
         ownedRows.map { (_, rows) -> rows.map { it.toDownloadedTrack() } }
@@ -340,6 +351,15 @@ class DataDownloadRepository @Inject constructor(
             failed.forEach { downloadManager.addDownload(request(owner, it.trackHash, it.filepath, it.quality)) }
             startService()
         }
+    }
+
+    override suspend fun updateGroupInfo(group: DownloadGroup) {
+        val owner = ownerProvider.current() ?: return
+        val saved = dao.getGroups(owner.id).firstOrNull { it.groupId == group.id } ?: return
+        val snapshot = group.snapshot ?: saved.snapshot
+        if (saved.name == group.name && saved.image == group.image && saved.snapshot == snapshot) return
+        dao.updateGroupInfo(owner.id, group.id, group.name, group.image, snapshot)
+        offlineImages.save(owner.baseUrl, OfflineImageStore.groupImagePaths(group.kind, group.image))
     }
 
     override suspend fun setAutoSync(groupId: String, enabled: Boolean) {

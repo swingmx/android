@@ -39,6 +39,7 @@ class AppSettings @Inject constructor(
         private val REPEAT_MODE = stringPreferencesKey("repeat_mode")
         private val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         private val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+        private val STREAM_CACHE_MB = intPreferencesKey("stream_cache_mb")
         private val LAST_SEEN_CHANGELOG_VERSION_CODE = intPreferencesKey("last_seen_changelog_version_code")
     }
 
@@ -111,6 +112,13 @@ class AppSettings @Inject constructor(
 
     suspend fun updateDownloadQuality(value: String) =
         context.dataStore.edit { it[DOWNLOAD_QUALITY] = value }
+
+    val getStreamCacheMb: Flow<Int> = context.dataStore.data.map {
+        it[STREAM_CACHE_MB] ?: 500
+    }
+
+    suspend fun updateStreamCacheMb(value: Int) =
+        context.dataStore.edit { it[STREAM_CACHE_MB] = value }
 
     suspend fun updateUseLyricsPlugin(value: Boolean) =
         context.dataStore.edit { it[USE_LYRICS_PLUGIN] = value }

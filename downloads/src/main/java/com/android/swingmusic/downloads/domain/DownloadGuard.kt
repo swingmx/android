@@ -18,9 +18,19 @@ object DownloadGuard {
     const val LARGE_BYTES = 2L * 1024 * 1024 * 1024
     const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
-    /** Size from each track's bitrate (kbps) and duration (s), since the server gives no file size. */
-    fun estimatedBytes(tracks: List<Track>): Long = tracks.sumOf { track ->
-        track.bitrate.coerceAtLeast(0).toLong() * 1000 / 8 * track.duration.coerceAtLeast(0)
+    /**
+     * Size from each track's bitrate (kbps) and duration (s), since the server gives no file size.
+     * [quality] and [canTranscode] are the download quality setting and whether the server honours
+     * it: a track that will be transcoded counts at the transcoded bitrate.
+     */
+    fun estimatedBytes(
+        tracks: List<Track>,
+        quality: String = DownloadBookkeeping.QUALITY_ORIGINAL,
+        canTranscode: Boolean = false
+    ): Long = tracks.sumOf { track ->
+        val kbps = DownloadBookkeeping.effectiveQuality(quality, canTranscode, track.bitrate).toIntOrNull()
+            ?: track.bitrate
+        kbps.coerceAtLeast(0).toLong() * 1000 / 8 * track.duration.coerceAtLeast(0)
     }
 
     /**

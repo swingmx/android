@@ -74,6 +74,12 @@ interface DownloadDao {
         completedAt: Long?
     )
 
+    @Query(
+        "UPDATE download_group SET name = :name, image = :image, snapshot = :snapshot " +
+            "WHERE ownerId = :ownerId AND groupId = :groupId"
+    )
+    suspend fun updateGroupInfo(ownerId: String, groupId: String, name: String, image: String, snapshot: String?)
+
     @Query("UPDATE download_group SET autoSync = :autoSync WHERE ownerId = :ownerId AND groupId = :groupId")
     suspend fun setAutoSync(ownerId: String, groupId: String, autoSync: Boolean)
 

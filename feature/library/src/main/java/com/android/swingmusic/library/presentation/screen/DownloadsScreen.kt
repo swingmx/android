@@ -247,7 +247,8 @@ private fun DownloadsScreenContent(
                             item = item,
                             baseUrl = uiState.baseUrl,
                             onClick = { onEvent(DownloadsUiEvent.OnGroupClicked(item.group.id)) },
-                            onRemove = { onEvent(DownloadsUiEvent.OnRemoveGroupClicked(item.group.id)) }
+                            onRemove = { onEvent(DownloadsUiEvent.OnRemoveGroupClicked(item.group.id)) },
+                            onSyncChange = { onEvent(DownloadsUiEvent.OnGroupSyncChanged(item.group.id, it)) }
                         )
                     }
                 }
@@ -360,7 +361,13 @@ private fun inProgressLabel(uiState: DownloadsUiState): String {
 }
 
 @Composable
-private fun GroupRow(item: DownloadedGroup, baseUrl: String, onClick: () -> Unit, onRemove: () -> Unit) {
+private fun GroupRow(
+    item: DownloadedGroup,
+    baseUrl: String,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    onSyncChange: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -385,7 +392,16 @@ private fun GroupRow(item: DownloadedGroup, baseUrl: String, onClick: () -> Unit
                 overflow = TextOverflow.Ellipsis
             )
         }
-        OverflowMenu(label = "Remove download", onClick = onRemove)
+        OverflowMenu(
+            label = "Remove download",
+            onClick = onRemove,
+            secondLabel = when {
+                !item.canSync -> null
+                item.group.autoSync -> "Stop syncing"
+                else -> "Keep in sync"
+            },
+            onSecondClick = { onSyncChange(!item.group.autoSync) }
+        )
     }
 }
 
@@ -418,6 +434,7 @@ private fun GroupArtwork(group: DownloadGroup, baseUrl: String) {
 
 private fun groupImageUrl(group: DownloadGroup, baseUrl: String): String = when (group.kind) {
     DownloadGroupKind.ARTIST -> "${baseUrl}img/artist/small/${group.image}"
+    DownloadGroupKind.MIX -> "${baseUrl}img/mix/medium/${group.image}"
     else -> "${baseUrl}img/thumbnail/small/${group.image}"
 }
 
@@ -431,13 +448,27 @@ private fun DownloadGroupKind.icon(): ImageVector = when (this) {
 }
 
 @Composable
-private fun OverflowMenu(label: String, onClick: () -> Unit) {
+private fun OverflowMenu(
+    label: String,
+    onClick: () -> Unit,
+    secondLabel: String? = null,
+    onSecondClick: () -> Unit = {}
+) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(imageVector = Icons.Rounded.MoreVert, contentDescription = "More")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (secondLabel != null) {
+                DropdownMenuItem(
+                    text = { Text(secondLabel) },
+                    onClick = {
+                        expanded = false
+                        onSecondClick()
+                    }
+                )
+            }
             DropdownMenuItem(
                 text = { Text(label) },
                 onClick = {

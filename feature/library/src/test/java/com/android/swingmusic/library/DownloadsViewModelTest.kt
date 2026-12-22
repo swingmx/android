@@ -80,6 +80,9 @@ class FakeDownloadRepository(
     override suspend fun pauseAll() = record("pauseAll")
     override suspend fun resumeAll() = record("resumeAll")
     override suspend fun retryFailed() = record("retryFailed")
+    override suspend fun updateGroupInfo(group: DownloadGroup) = record("updateGroupInfo:${group.id}")
+    override suspend fun streamCacheBytes(): Long = 0L
+    override suspend fun clearStreamCache() = record("clearStreamCache")
     override fun observeCanTranscode(): Flow<Boolean> = MutableStateFlow(false)
     override suspend fun setAutoSync(groupId: String, enabled: Boolean) = record("setAutoSync:$groupId:$enabled")
     override suspend fun syncGroups(groupId: String?) = record("syncGroups:$groupId")

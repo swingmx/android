@@ -13,6 +13,7 @@ internal sealed interface DownloadsUiEvent {
     data class OnGroupTrackClicked(val index: Int) : DownloadsUiEvent
     data class OnRemoveGroupClicked(val groupId: String) : DownloadsUiEvent
     data object OnRemoveGroupConfirmed : DownloadsUiEvent
+    data class OnGroupSyncChanged(val groupId: String, val enabled: Boolean) : DownloadsUiEvent
 
     data object OnRemoveAllClicked : DownloadsUiEvent
     data object OnRemoveAllConfirmed : DownloadsUiEvent
