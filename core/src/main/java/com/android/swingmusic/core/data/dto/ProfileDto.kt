@@ -15,7 +15,19 @@ data class PairCodeDto(
 
 data class ServerSettingsDto(
     @SerializedName("version")
-    val version: String?
+    val version: String?,
+    @SerializedName("licenseInfo")
+    val licenseInfo: LicenseInfoDto? = null
+)
+
+data class LicenseInfoDto(
+    @SerializedName("license")
+    val license: LicenseDto?
+)
+
+data class LicenseDto(
+    @SerializedName("status")
+    val status: String?
 )
 
 data class ChartResponseDto(

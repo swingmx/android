@@ -16,6 +16,9 @@ interface DownloadRepository {
     /** What unfinished downloads are waiting for, or null when nothing holds them back. */
     fun observeWaitingFor(): Flow<DownloadWait?>
 
+    /** Whether the server can transcode, i.e. whether a download quality other than original has any effect. */
+    fun observeCanTranscode(): Flow<Boolean>
+
     /** Bytes used by finished downloads. */
     fun observeTotalBytes(): Flow<Long>
 
@@ -38,4 +41,13 @@ interface DownloadRepository {
     suspend fun resumeAll()
 
     suspend fun retryFailed()
+
+    /** A synced group follows the server: tracks added there are downloaded, removed ones are dropped. */
+    suspend fun setAutoSync(groupId: String, enabled: Boolean)
+
+    /**
+     * Brings synced groups in line with the server. Without [groupId] every synced group that
+     * hasn't been checked for a while is synced; with one, that group is synced now.
+     */
+    suspend fun syncGroups(groupId: String? = null)
 }

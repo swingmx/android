@@ -31,6 +31,9 @@ interface DownloadDao {
     @Query("SELECT * FROM download_track WHERE ownerId = :ownerId AND trackHash = :trackHash")
     suspend fun getTrack(ownerId: String, trackHash: String): DownloadTrackEntity?
 
+    @Query("SELECT * FROM download_group")
+    suspend fun getAllGroups(): List<DownloadGroupEntity>
+
     @Query("SELECT * FROM download_group WHERE ownerId = :ownerId")
     suspend fun getGroups(ownerId: String): List<DownloadGroupEntity>
 
@@ -70,6 +73,12 @@ interface DownloadDao {
         failure: String?,
         completedAt: Long?
     )
+
+    @Query("UPDATE download_group SET autoSync = :autoSync WHERE ownerId = :ownerId AND groupId = :groupId")
+    suspend fun setAutoSync(ownerId: String, groupId: String, autoSync: Boolean)
+
+    @Query("UPDATE download_group SET lastSyncedAt = :lastSyncedAt WHERE ownerId = :ownerId AND groupId = :groupId")
+    suspend fun setLastSynced(ownerId: String, groupId: String, lastSyncedAt: Long)
 
     @Query("DELETE FROM download_track WHERE ownerId = :ownerId")
     suspend fun deleteAllTracks(ownerId: String)

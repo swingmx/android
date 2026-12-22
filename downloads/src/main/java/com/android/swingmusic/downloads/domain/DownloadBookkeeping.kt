@@ -40,6 +40,17 @@ object DownloadBookkeeping {
         }
     }
 
+    const val QUALITY_ORIGINAL = "original"
+
+    /**
+     * The quality a track is actually downloaded at: the wanted MP3 bitrate when the server can
+     * transcode and the file's own bitrate is higher, the original file otherwise.
+     */
+    fun effectiveQuality(wanted: String, canTranscode: Boolean, trackBitrateKbps: Int): String {
+        val kbps = wanted.toIntOrNull() ?: return QUALITY_ORIGINAL
+        return if (canTranscode && trackBitrateKbps > kbps) kbps.toString() else QUALITY_ORIGINAL
+    }
+
     data class SyncDiff(val added: List<String>, val removed: List<String>)
 
     /** What changed in a synced group: tracks the server now has that we don't, and the reverse. */

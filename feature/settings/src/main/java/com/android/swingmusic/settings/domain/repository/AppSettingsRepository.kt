@@ -40,6 +40,10 @@ interface AppSettingsRepository {
     val downloadWifiOnly: Flow<Boolean>
     suspend fun setDownloadWifiOnly(enabled: Boolean)
 
+    /** "original", or the MP3 bitrate in kbps ("320", "192", "128") new downloads are transcoded to. */
+    val downloadQuality: Flow<String>
+    suspend fun setDownloadQuality(quality: String)
+
     val repeatMode: Flow<RepeatMode>
     suspend fun setRepeatMode(mode: RepeatMode)
     suspend fun setSearchOnBrandColours(enabled: Boolean)

@@ -125,4 +125,13 @@ class DownloadBookkeepingTest {
         assertNull(parseDownloadId(":hash"))
         assertNull(parseDownloadId("owner:"))
     }
+
+    @Test
+    fun `a track is transcoded only when the server can and the file is above the wanted bitrate`() {
+        assertEquals("192", DownloadBookkeeping.effectiveQuality("192", canTranscode = true, trackBitrateKbps = 1538))
+        assertEquals("original", DownloadBookkeeping.effectiveQuality("192", canTranscode = false, trackBitrateKbps = 1538))
+        assertEquals("original", DownloadBookkeeping.effectiveQuality("320", canTranscode = true, trackBitrateKbps = 128))
+        assertEquals("original", DownloadBookkeeping.effectiveQuality("320", canTranscode = true, trackBitrateKbps = 320))
+        assertEquals("original", DownloadBookkeeping.effectiveQuality("original", canTranscode = true, trackBitrateKbps = 1538))
+    }
 }

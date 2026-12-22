@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.android.swingmusic.database.data.dao.BaseUrlDao
 import com.android.swingmusic.database.data.dao.DownloadDao
 import com.android.swingmusic.database.data.dao.LastPlayedTrackDao
+import com.android.swingmusic.database.data.dao.PendingPlayDao
 import com.android.swingmusic.database.data.dao.QueueDao
 import com.android.swingmusic.database.data.dao.UserDao
 import com.android.swingmusic.database.data.database.AppDatabase
@@ -58,6 +59,11 @@ object DatabaseModule {
     @Provides
     fun provideDownloadDao(database: AppDatabase): DownloadDao {
         return database.downloadDao()
+    }
+
+    @Provides
+    fun providePendingPlayDao(database: AppDatabase): PendingPlayDao {
+        return database.pendingPlayDao()
     }
 }
 

@@ -75,6 +75,12 @@ class AppSettingsDataRepository @Inject constructor(
         appSettings.updateDownloadWifiOnly(enabled)
     }
 
+    override val downloadQuality: Flow<String> = appSettings.getDownloadQuality
+
+    override suspend fun setDownloadQuality(quality: String) {
+        appSettings.updateDownloadQuality(quality)
+    }
+
     override suspend fun setUseLyricsPlugin(enabled: Boolean) {
         appSettings.updateUseLyricsPlugin(enabled)
     }

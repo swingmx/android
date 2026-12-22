@@ -37,6 +37,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":database"))
     implementation(project(":feature:settings"))
+    implementation(project(":network"))
 
     // Kotlin extensions
     implementation(libs.androidx.core.ktx)
@@ -49,6 +50,10 @@ dependencies {
     // Hilt
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)
+
+    // Retrofit & Gson
+    implementation(libs.retrofit)
+    implementation(libs.gson)
 
     // Timber
     implementation(libs.timber)

@@ -7,6 +7,7 @@ import com.android.swingmusic.database.data.converter.Converters
 import com.android.swingmusic.database.data.dao.BaseUrlDao
 import com.android.swingmusic.database.data.dao.DownloadDao
 import com.android.swingmusic.database.data.dao.LastPlayedTrackDao
+import com.android.swingmusic.database.data.dao.PendingPlayDao
 import com.android.swingmusic.database.data.dao.QueueDao
 import com.android.swingmusic.database.data.dao.UserDao
 import com.android.swingmusic.database.data.entity.BaseUrlEntity
@@ -44,4 +45,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun lastPlayedTrackDao(): LastPlayedTrackDao
 
     abstract fun downloadDao(): DownloadDao
+
+    abstract fun pendingPlayDao(): PendingPlayDao
 }
