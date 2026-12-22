@@ -14,6 +14,8 @@ data class SearchState(
     val isLoadingTopItemTracks: Boolean = false,
     val errorMessage: String? = null,
     val hasSearched: Boolean = false,
+    val isOfflineResults: Boolean = false,
+    val isCheckingServer: Boolean = false,
     val topSearchResults: TopSearchResults = TopSearchResults(
         topResultItem = null,
         tracks = emptyList(),

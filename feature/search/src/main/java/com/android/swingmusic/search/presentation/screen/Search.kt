@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,8 +66,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.swingmusic.common.presentation.navigator.CommonNavigator
@@ -130,6 +134,8 @@ private fun Search(
     lazyColumnState: LazyListState = rememberLazyListState(),
     searchFieldFocus: FocusRequester = remember { FocusRequester() },
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
+    isOfflineResults: Boolean = false,
+    isCheckingServer: Boolean = false,
 ) {
     val clickInteractionSource = remember { MutableInteractionSource() }
 
@@ -190,6 +196,10 @@ private fun Search(
                                 }
                             }
                         )
+                    }
+
+                    if (isOfflineResults) {
+                        OfflineSearchStrip(isChecking = isCheckingServer, onRetry = onRetrySearch)
                     }
                 }
             }
@@ -253,7 +263,13 @@ private fun Search(
 
                             Spacer(modifier = Modifier.height(24.dp))
 
-                            Text(text = "No match found!")
+                            Text(
+                                text = if (isOfflineResults) {
+                                    "No matches in your downloads"
+                                } else {
+                                    "No match found!"
+                                }
+                            )
                         }
                     }
                 }
@@ -730,6 +746,8 @@ fun SearchScreen(
                 downloadStatuses = downloadStatuses,
                 lazyColumnState = listState,
                 searchFieldFocus = searchFieldFocus,
+                isOfflineResults = searchUiState.isOfflineResults,
+                isCheckingServer = searchUiState.isCheckingServer,
                 isLoading = searchUiState.isLoadingTopResult,
                 isError = searchUiState.isError,
                 hasSearched = searchUiState.hasSearched,
@@ -773,7 +791,16 @@ fun SearchScreen(
                     when (type) {
                         "artist" -> navigator.gotoArtistInfo(hash)
                         "album" -> navigator.gotoAlbumWithInfo(hash)
-                        "track" -> {
+                        "track" -> if (searchUiState.isOfflineResults) {
+                            mediaControllerViewModel.onQueueEvent(
+                                QueueEvent.RecreateQueue(
+                                    source = QueueSource.SEARCH,
+                                    clickedTrackIndex = tracks.indexOfFirst { it.trackHash == hash }
+                                        .coerceAtLeast(0),
+                                    queue = tracks
+                                )
+                            )
+                        } else {
                             val trackArtists = topResultItem?.artists?.map {
                                 TrackArtist(
                                     name = it.name,
@@ -833,6 +860,47 @@ fun SearchScreen(
                     showTrackBottomSheet = true
                 }
             )
+        }
+    }
+}
+
+@Composable
+internal fun OfflineSearchStrip(isChecking: Boolean, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CloudOff,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "Offline · searching downloaded music",
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1F)
+        )
+        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            if (isChecking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    strokeCap = StrokeCap.Round
+                )
+            } else {
+                IconButton(onClick = onRetry) {
+                    Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Retry")
+                }
+            }
         }
     }
 }

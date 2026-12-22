@@ -3,19 +3,28 @@ package com.android.swingmusic.search.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.core.data.util.Resource
+import com.android.swingmusic.core.domain.model.Artist
+import com.android.swingmusic.core.domain.model.TopResultItem
 import com.android.swingmusic.core.domain.model.TopSearchResults
+import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadSearch
+import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.player.domain.repository.PlayerRepository
+import com.android.swingmusic.search.data.NetworkStatus
 import com.android.swingmusic.search.domain.repository.SearchRepository
 import com.android.swingmusic.search.presentation.event.SearchUiEvent
 import com.android.swingmusic.search.presentation.state.SearchState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -24,13 +33,17 @@ import javax.inject.Inject
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val searchRepository: SearchRepository,
-    private val playerRepository: PlayerRepository
+    private val playerRepository: PlayerRepository,
+    private val downloadRepository: DownloadRepository,
+    private val networkStatus: NetworkStatus
 ) : ViewModel() {
 
     private val _searchState = MutableStateFlow(SearchState())
     val searchState: StateFlow<SearchState> = _searchState.asStateFlow()
 
     private val _searchParams = MutableStateFlow("")
+
+    private var topResultsJob: Job? = null
 
     private fun updateSearchState(update: SearchState.() -> SearchState) {
         _searchState.update { it.update() }
@@ -49,27 +62,44 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private fun searchTopResults(params: String) {
-        viewModelScope.launch {
+    private fun searchTopResults(params: String, isRetry: Boolean = false) {
+        topResultsJob?.cancel()
+        topResultsJob = viewModelScope.launch {
+            val isConnected = networkStatus.isConnected()
+            val showsDownloads = (!isConnected || _searchState.value.isOfflineResults) &&
+                    showDownloadedMatches(params)
+            if (showsDownloads) {
+                if (!isConnected && !isRetry) return@launch
+                updateSearchState { copy(isCheckingServer = true) }
+            }
+
             searchRepository.getTopSearchResults(params).collectLatest { result ->
                 when (result) {
                     is Resource.Loading -> {
-                        updateSearchState {
-                            copy(
-                                isLoadingTopResult = true,
-                                hasSearched = true,
-                                topItemTracks = null
-                            )
+                        if (!showsDownloads) {
+                            updateSearchState {
+                                copy(
+                                    isLoadingTopResult = true,
+                                    hasSearched = true,
+                                    topItemTracks = null
+                                )
+                            }
                         }
                     }
 
                     is Resource.Error -> {
-                        updateSearchState {
-                            copy(
-                                isError = true,
-                                isLoadingTopResult = false,
-                                errorMessage = result.message
-                            )
+                        if (showsDownloads) {
+                            updateSearchState { copy(isCheckingServer = false) }
+                        } else if (!showDownloadedMatches(params)) {
+                            updateSearchState {
+                                copy(
+                                    isError = true,
+                                    isLoadingTopResult = false,
+                                    isOfflineResults = false,
+                                    isCheckingServer = false,
+                                    errorMessage = result.message
+                                )
+                            }
                         }
                     }
 
@@ -84,6 +114,8 @@ class SearchViewModel @Inject constructor(
                                 viewAllSearchParam = searchParams,
                                 isError = false,
                                 isLoadingTopResult = false,
+                                isOfflineResults = false,
+                                isCheckingServer = false,
                                 topSearchResults = TopSearchResults(
                                     topResultItem = topResultItem,
                                     tracks = tracks,
@@ -96,6 +128,83 @@ class SearchViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private suspend fun downloadedTracks(): List<Track> =
+        downloadRepository.observeTracks().first()
+            .filter { it.state == DownloadState.COMPLETED }
+            .map { it.track }
+
+    /** Returns false, changing nothing, when there are no finished downloads to search. */
+    private suspend fun showDownloadedMatches(params: String): Boolean {
+        val downloads = downloadedTracks()
+        if (downloads.isEmpty()) return false
+        val matches = DownloadSearch.match(params, downloads)
+
+        updateSearchState {
+            copy(
+                viewAllSearchParam = params,
+                isError = false,
+                isLoadingTopResult = false,
+                hasSearched = true,
+                isOfflineResults = true,
+                isCheckingServer = false,
+                topItemTracks = null,
+                topSearchResults = TopSearchResults(
+                    topResultItem = matches.firstOrNull()?.toTopResultItem(),
+                    tracks = matches,
+                    albums = DownloadSearch.albums(matches),
+                    artists = DownloadSearch.artists(matches)
+                )
+            )
+        }
+        return true
+    }
+
+    private fun Track.toTopResultItem(): TopResultItem {
+        val artists = trackArtists.map {
+            Artist(
+                artistHash = it.artistHash,
+                colors = emptyList(),
+                createdDate = 0.0,
+                helpText = "",
+                image = it.image,
+                name = it.name
+            )
+        }
+        return TopResultItem(
+            id = 0,
+            type = "track",
+            albumCount = 0,
+            artistHash = artists.firstOrNull()?.artistHash ?: "",
+            albumHash = albumHash,
+            trackHash = trackHash,
+            genres = emptyList(),
+            trackCount = 0,
+            albumcount = 0,
+            color = "",
+            createdDate = 0,
+            date = 0,
+            duration = duration,
+            favUserIds = emptyList(),
+            genreHashes = "",
+            image = image,
+            lastPlayed = 0,
+            name = title,
+            playCount = 0,
+            playDuration = 0,
+            trackcount = 0,
+            album = album,
+            albumArtists = DownloadSearch.albums(listOf(this)).first().albumArtists,
+            artistHashes = artists.map { it.artistHash },
+            artists = artists,
+            bitrate = bitrate,
+            explicit = false,
+            filepath = filepath,
+            folder = folder,
+            isFavorite = isFavorite,
+            title = title
+        )
     }
 
     private fun getTopItemTracks(event: SearchUiEvent) {
@@ -143,6 +252,12 @@ class SearchViewModel @Inject constructor(
 
     private fun searchAllTracks(searchParams: String) {
         viewModelScope.launch {
+            if (_searchState.value.isOfflineResults) {
+                val matches = DownloadSearch.match(searchParams, downloadedTracks()).let { it }
+                updateSearchState { copy(viewAllTracks = Resource.Success(matches)) }
+                return@launch
+            }
+
             searchRepository.searchAllTracks(searchParams).collectLatest { response ->
                 val resource = when (response) {
                     is Resource.Loading -> Resource.Loading()
@@ -159,6 +274,12 @@ class SearchViewModel @Inject constructor(
 
     private fun searchAllAlbums(searchParams: String) {
         viewModelScope.launch {
+            if (_searchState.value.isOfflineResults) {
+                val matches = DownloadSearch.match(searchParams, downloadedTracks()).let { DownloadSearch.albums(it) }
+                updateSearchState { copy(viewAllAlbums = Resource.Success(matches)) }
+                return@launch
+            }
+
             searchRepository.searchAllAlbums(searchParams).collectLatest { response ->
                 val resource = when (response) {
                     is Resource.Loading -> Resource.Loading()
@@ -175,6 +296,12 @@ class SearchViewModel @Inject constructor(
 
     private fun searchAllArtists(searchParams: String) {
         viewModelScope.launch {
+            if (_searchState.value.isOfflineResults) {
+                val matches = DownloadSearch.match(searchParams, downloadedTracks()).let { DownloadSearch.artists(it) }
+                updateSearchState { copy(viewAllArtists = Resource.Success(matches)) }
+                return@launch
+            }
+
             searchRepository.searchAllArtists(searchParams).collectLatest { response ->
                 val resource = when (response) {
                     is Resource.Loading -> Resource.Loading()
@@ -315,9 +442,9 @@ class SearchViewModel @Inject constructor(
             }
 
             is SearchUiEvent.OnRetrySearchTopResults -> {
-                _searchState.value.searchParams.let {
+                _searchState.value.searchParams.trim().let {
                     if (it.isNotBlank()) {
-                        searchTopResults(it)
+                        searchTopResults(it, isRetry = true)
                     }
                 }
             }
@@ -347,6 +474,7 @@ class SearchViewModel @Inject constructor(
             }
 
             is SearchUiEvent.OnClearSearchStates -> {
+                topResultsJob?.cancel()
                 clearSearchStates()
                 onSearchUiEvent(
                     SearchUiEvent.OnSearchParamChanged("")

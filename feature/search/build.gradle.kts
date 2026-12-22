@@ -93,6 +93,10 @@ dependencies {
 
     // Coil Image Loader
     implementation(libs.coil.compose)
+
+    // Testing
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 kotlin {

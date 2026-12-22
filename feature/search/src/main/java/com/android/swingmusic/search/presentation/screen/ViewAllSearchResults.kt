@@ -123,7 +123,7 @@ fun ViewAllSearchResults(
         else -> ""
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(searchState.isOfflineResults) {
         searchViewModel.onSearchUiEvent(
             SearchUiEvent.OnClearSearchAllResources
         )
@@ -159,48 +159,59 @@ fun ViewAllSearchResults(
             },
             modifier = Modifier.padding(outerPadding),
             topBar = {
-                Column(
-                    modifier = Modifier.padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 16.dp,
-                        bottom = 4.dp
-                    )
-                ) {
-                    Text(
-                        text = "Search",
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
+                Column {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 16.dp,
+                            bottom = 4.dp
+                        )
                     ) {
                         Text(
-                            text = viewAllType.replaceFirstChar { it.uppercase() },
-                            style = TextStyle(
-                                fontSize = 11.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            text = "Search",
+                            style = MaterialTheme.typography.headlineMedium
                         )
 
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .36F))
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = viewAllType.replaceFirstChar { it.uppercase() },
+                                style = TextStyle(
+                                    fontSize = 11.sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            )
 
-                        Text(
-                            text = "\"${searchParams}\"",
-                            style = TextStyle(
-                                fontSize = 11.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .36F))
+                            )
+
+                            Text(
+                                text = "\"${searchParams}\"",
+                                style = TextStyle(
+                                    fontSize = 11.sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            )
+                        }
+                    }
+
+                    if (searchState.isOfflineResults) {
+                        OfflineSearchStrip(
+                            isChecking = searchState.isCheckingServer,
+                            onRetry = {
+                                searchViewModel.onSearchUiEvent(SearchUiEvent.OnRetrySearchTopResults)
+                            }
                         )
                     }
                 }
