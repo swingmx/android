@@ -1,34 +1,101 @@
+# Builds and releases the app when a version tag is pushed, from any branch:
+#
+#   git tag v2.2.1-beta.1 && git push origin v2.2.1-beta.1   -> beta, published at once as a pre-release
+#   git tag v2.2.1        && git push origin v2.2.1          -> stable, left as a draft to publish by hand
+#
+# A beta tag may also be written v2.2.1-beta-1; the version is 2.2.1-beta.1 either way.
+#
+# The tagged commit must carry a What's New entry for that version in
+# app/src/main/assets/changelog.json; it becomes the release notes. A build that failed can be
+# run again for the same tag from Actions > New Release > Run workflow.
 name: New Release
-run-name: 'Release ${{ github.event.inputs.version_number }}'
+run-name: 'Release ${{ inputs.tag || github.ref_name }}'
 
 on:
   push:
-    branches: [ "main" ]
+    tags: [ 'v*.*.*' ]
   workflow_dispatch:
     inputs:
-      version_number:
-        description: 'Version Number (e.g., 1.0.0)'
+      tag:
+        description: 'Existing tag to build again (e.g. v2.2.1-beta.1)'
         required: true
         type: string
-        default: '1.x.x'
-      prerelease:
-        description: 'Mark as pre-release'
-        required: true
-        type: boolean
-        default: false
+
+permissions:
+  contents: write
 
 jobs:
   build:
     name: Build and Publish APK
     runs-on: ubuntu-latest
-    if: |
-      startsWith(github.event.head_commit.message, 'release') ||
-      github.event_name == 'workflow_dispatch'
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
 
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
+
+      - name: Read version from tag
+        id: version
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-beta[.-]([0-9]+))?$ ]]; then
+            echo "::error::Tag '$TAG' is not a version. Use v2.2.1 for a stable release or v2.2.1-beta.1 for a beta."
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          CHANNEL=stable
+          if [[ -n "${BASH_REMATCH[2]}" ]]; then
+            VERSION="$VERSION-beta.${BASH_REMATCH[3]}"
+            CHANNEL=beta
+          fi
+          PREVIOUS=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
+          {
+            echo "version=$VERSION"
+            echo "channel=$CHANNEL"
+            echo "previous=$PREVIOUS"
+            echo "apk_name=swingmusic.v$VERSION.apk"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes from What's New
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          version, channel = os.environ["VERSION"], os.environ["CHANNEL"]
+          releases = json.load(open("app/src/main/assets/changelog.json"))["releases"]
+          entry = next((r for r in releases if r["versionName"] == version), None)
+          if entry is None:
+              sys.exit(f"::error::changelog.json has no entry for {version}. Add one to the tagged commit.")
+          if entry["channel"] != channel:
+              sys.exit(f"::error::changelog.json marks {version} as {entry['channel']}, but the tag is a {channel} release.")
+
+          lines = []
+          if channel == "beta":
+              lines += ["This is a beta: it may have rough edges. It installs over the current release and keeps your data.", ""]
+          number = 0
+          for kind, heading in (("new", "New"), ("tweak", "Improved"), ("fixed", "Fixed")):
+              changes = [c for c in entry["changes"] if c["type"] == kind]
+              if not changes:
+                  continue
+              lines += [f"### {heading}", ""]
+              for change in changes:
+                  number += 1
+                  link = change.get("link")
+                  suffix = f" ([{link['label']}]({link['url']}))" if link else ""
+                  lines += [f"{number}. {change['text']}{suffix}", ""]
+          previous = os.environ.get("PREVIOUS")
+          if previous:
+              repo = os.environ["GITHUB_REPOSITORY"]
+              lines.append(f"**Full Changelog**: https://github.com/{repo}/compare/{previous}...{os.environ['TAG']}")
+          open("release-notes.md", "w").write("\n".join(lines) + "\n")
+          PY
+          cat release-notes.md
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -40,40 +107,17 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest -PversionName="${{ steps.version.outputs.version }}"
+
       - name: Setup signing keystore
         run: |
           echo "${{ secrets.KEYSTORE_FILE }}" | base64 -d > app/release-key.keystore
         env:
           KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
 
-      - name: Extract version from commit message
-        id: version
-        run: |
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            # Manual trigger - use input version
-            VERSION_NUMBER="${{ github.event.inputs.version_number }}"
-            echo "version_number=$VERSION_NUMBER" >> $GITHUB_OUTPUT
-            echo "tag_name=v$VERSION_NUMBER" >> $GITHUB_OUTPUT
-            echo "apk_name=swingmusic.v$VERSION_NUMBER.apk" >> $GITHUB_OUTPUT
-            echo "prerelease=${{ github.event.inputs.prerelease }}" >> $GITHUB_OUTPUT
-          else
-            # Push trigger - extract from commit message
-            COMMIT_MSG="${{ github.event.head_commit.message }}"
-            if [[ $COMMIT_MSG =~ release[[:space:]]+v?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-              VERSION_NUMBER="${BASH_REMATCH[1]}"
-            else
-              echo "Error: No valid version number found in commit message: $COMMIT_MSG"
-              echo "Expected format: 'release v1.0.0' or 'release 1.0.0'"
-              exit 1
-            fi
-            echo "version_number=$VERSION_NUMBER" >> $GITHUB_OUTPUT
-            echo "tag_name=v$VERSION_NUMBER" >> $GITHUB_OUTPUT
-            echo "apk_name=swingmusic.v$VERSION_NUMBER.apk" >> $GITHUB_OUTPUT
-            echo "prerelease=true" >> $GITHUB_OUTPUT
-          fi
-
       - name: Build signed APK
-        run: ./gradlew assembleRelease -PversionName="${{ steps.version.outputs.version_number }}"
+        run: ./gradlew assembleRelease -PversionName="${{ steps.version.outputs.version }}"
         env:
           KEYSTORE_FILE: release-key.keystore
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -84,15 +128,17 @@ jobs:
         run: |
           mv app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}"
 
+      # A beta goes out at once as a pre-release and never becomes "Latest";
+      # a stable release waits as a draft.
       - name: Create Release
-        id: create_release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag_name }}
-          name: ${{ steps.version.outputs.tag_name }}
-          draft: true
-          prerelease: ${{ steps.version.outputs.prerelease }}
+          tag_name: ${{ env.TAG }}
+          name: ${{ env.TAG }}
+          body_path: release-notes.md
+          draft: ${{ steps.version.outputs.channel == 'stable' }}
+          prerelease: ${{ steps.version.outputs.channel == 'beta' }}
+          make_latest: ${{ steps.version.outputs.channel == 'stable' }}
           files: app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
