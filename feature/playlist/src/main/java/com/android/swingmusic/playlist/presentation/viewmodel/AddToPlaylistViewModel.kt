@@ -15,6 +15,9 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.presentation.DownloadsScope
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -24,6 +27,8 @@ import kotlinx.coroutines.launch
 internal class AddToPlaylistViewModel @AssistedInject constructor(
     @Assisted private val target: PlaylistTarget,
     private val playlistRepository: PlaylistRepository,
+    private val downloadRepository: DownloadRepository,
+    private val downloadsScope: DownloadsScope,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -81,6 +86,8 @@ internal class AddToPlaylistViewModel @AssistedInject constructor(
             val result = playlistRepository.addToPlaylist(playlist.id, target)
             updateUiState { copy(isSaving = false, errorAddingToPlaylist = result.message) }
             if (result is Resource.Success) {
+                // A downloaded playlist that follows the server picks up what was just added.
+                downloadsScope.launch { downloadRepository.syncGroups(DownloadGroup.playlistId(playlist.id.toString())) }
                 _uiEffect.trySend(AddToPlaylistUiEffect.Done("Added to ${playlist.name}"))
             }
         }

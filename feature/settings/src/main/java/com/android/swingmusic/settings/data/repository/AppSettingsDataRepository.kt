@@ -69,6 +69,24 @@ class AppSettingsDataRepository @Inject constructor(
 
     override val searchOnBrandColours: Flow<Boolean> = appSettings.getSearchOnBrandColours
 
+    override val downloadWifiOnly: Flow<Boolean> = appSettings.getDownloadWifiOnly
+
+    override suspend fun setDownloadWifiOnly(enabled: Boolean) {
+        appSettings.updateDownloadWifiOnly(enabled)
+    }
+
+    override val downloadQuality: Flow<String> = appSettings.getDownloadQuality
+
+    override val streamCacheMb: Flow<Int> = appSettings.getStreamCacheMb
+
+    override suspend fun setStreamCacheMb(megabytes: Int) {
+        appSettings.updateStreamCacheMb(megabytes)
+    }
+
+    override suspend fun setDownloadQuality(quality: String) {
+        appSettings.updateDownloadQuality(quality)
+    }
+
     override suspend fun setUseLyricsPlugin(enabled: Boolean) {
         appSettings.updateUseLyricsPlugin(enabled)
     }

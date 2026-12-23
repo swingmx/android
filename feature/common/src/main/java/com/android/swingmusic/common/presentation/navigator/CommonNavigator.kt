@@ -34,6 +34,8 @@ interface CommonNavigator {
 
     fun gotoFavouriteArtists()
 
+    fun gotoDownloads()
+
     fun gotoSettings()
 
     fun gotoAccountSettings()

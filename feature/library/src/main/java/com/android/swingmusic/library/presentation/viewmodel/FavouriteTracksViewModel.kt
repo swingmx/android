@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.downloads.domain.DownloadBookkeeping
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.library.domain.FavouriteType
 import com.android.swingmusic.library.domain.FavouritesRepository
 import com.android.swingmusic.library.domain.LibraryRepository
@@ -11,19 +15,26 @@ import com.android.swingmusic.library.presentation.event.FavouriteTracksUiEffect
 import com.android.swingmusic.library.presentation.event.FavouriteTracksUiEvent
 import com.android.swingmusic.library.presentation.state.FavouriteTracksUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 
 @HiltViewModel
 internal class FavouriteTracksViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val favouritesRepository: FavouritesRepository,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
+
+    /** Every track of the downloaded favourites, finished or not, while the offline copy shows. */
+    private var offlineGroupTracks: List<Track> = emptyList()
 
     private val _uiState = MutableStateFlow(FavouriteTracksUiState())
     val uiState = _uiState.asStateFlow()
@@ -49,8 +60,14 @@ internal class FavouriteTracksViewModel @Inject constructor(
             FavouriteTracksUiEvent.OnPlayClicked -> playAll(0, shuffle = false)
             FavouriteTracksUiEvent.OnShuffleClicked -> playAll(0, shuffle = true)
             is FavouriteTracksUiEvent.OnTrackClicked -> playAll(event.index, shuffle = false)
-            is FavouriteTracksUiEvent.OnUnfavouriteTrack -> unfavourite(event.track)
+            is FavouriteTracksUiEvent.OnUnfavouriteTrack -> if (_uiState.value.isOfflineCopy) {
+                _uiEffect.trySend(FavouriteTracksUiEffect.ShowSnackbar("Favourites can't be changed offline"))
+            } else {
+                unfavourite(event.track)
+            }
+
             FavouriteTracksUiEvent.OnUndoUnfavourite -> undo()
+            FavouriteTracksUiEvent.OnDownloadClicked -> download()
         }
     }
 
@@ -60,18 +77,58 @@ internal class FavouriteTracksViewModel @Inject constructor(
             when (val result = favouritesRepository.getTracks(start = 0, limit = PAGE_SIZE)) {
                 is Resource.Success -> {
                     val page = result.data
+                    offlineGroupTracks = emptyList()
                     updateUiState {
                         copy(
                             isLoadingTracks = false,
                             tracks = page?.items.orEmpty(),
                             total = page?.total,
-                            endReached = page?.items.orEmpty().size < PAGE_SIZE
+                            endReached = page?.items.orEmpty().size < PAGE_SIZE,
+                            isOfflineCopy = false
                         )
                     }
+                    syncDownload()
                 }
 
-                else -> updateUiState { copy(isLoadingTracks = false, errorLoadingTracks = result.message) }
+                else -> if (!showOfflineCopy()) updateUiState {
+                    copy(isLoadingTracks = false, errorLoadingTracks = result.message, isOfflineCopy = false)
+                }
             }
+        }
+    }
+
+    /** Shows the downloaded favourites, if there are any, in place of a failed load. */
+    private suspend fun showOfflineCopy(): Boolean {
+        val group = downloadRepository.observeGroups().first()
+            .firstOrNull { it.id == DownloadGroup.FAVOURITES_ID } ?: return false
+        val downloads = downloadRepository.observeTracks().first()
+        val tracks = DownloadBookkeeping.ordered(
+            downloads.filter { it.state == DownloadState.COMPLETED }.map { it.track },
+            group
+        )
+        if (tracks.isEmpty()) return false
+
+        offlineGroupTracks = DownloadBookkeeping.ordered(downloads.map { it.track }, group)
+        updateUiState {
+            copy(
+                isLoadingTracks = false,
+                errorLoadingTracks = null,
+                tracks = tracks,
+                total = tracks.size,
+                endReached = true,
+                isOfflineCopy = true
+            )
+        }
+        return true
+    }
+
+    private suspend fun syncDownload() {
+        try {
+            downloadRepository.syncGroups(DownloadGroup.FAVOURITES_ID)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag("FavouriteTracksViewModel").e(e)
         }
     }
 
@@ -106,6 +163,41 @@ internal class FavouriteTracksViewModel @Inject constructor(
                 _uiEffect.trySend(
                     FavouriteTracksUiEffect.PlayTracks(tracks, startIndex.coerceIn(0, tracks.lastIndex), shuffle)
                 )
+            }
+        }
+    }
+
+    /**
+     * A download covers every favourite, so the ones not loaded yet are fetched first. Unlike
+     * playing, it doesn't settle for the loaded part when that fails: the download would look
+     * complete with tracks missing.
+     */
+    private fun download() {
+        val state = _uiState.value
+        if (state.isPreparingDownload || state.isLoadingTracks) return
+        if (state.isOfflineCopy) {
+            if (offlineGroupTracks.isNotEmpty()) {
+                _uiEffect.trySend(FavouriteTracksUiEffect.DownloadTracks(offlineGroupTracks))
+            }
+            return
+        }
+        if (state.endReached) {
+            if (state.tracks.isNotEmpty()) _uiEffect.trySend(FavouriteTracksUiEffect.DownloadTracks(state.tracks))
+            return
+        }
+        updateUiState { copy(isPreparingDownload = true) }
+        viewModelScope.launch {
+            val result = favouritesRepository.getTracks(start = 0, limit = ALL)
+            val tracks = (result as? Resource.Success)?.data?.items
+            updateUiState {
+                copy(isPreparingDownload = false, tracks = tracks ?: this.tracks, endReached = endReached || tracks != null)
+            }
+            if (tracks == null) {
+                _uiEffect.trySend(
+                    FavouriteTracksUiEffect.ShowSnackbar(result.message ?: "Couldn't load your favourite tracks")
+                )
+            } else if (tracks.isNotEmpty()) {
+                _uiEffect.trySend(FavouriteTracksUiEffect.DownloadTracks(tracks))
             }
         }
     }

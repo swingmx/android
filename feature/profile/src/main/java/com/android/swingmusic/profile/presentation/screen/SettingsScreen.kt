@@ -98,8 +98,8 @@ private fun SettingsScreenContent(
                 SettingsRow(
                     icon = Icons.Rounded.Storage,
                     title = "Storage",
-                    subtitle = uiState.imageCacheBytes?.let { "Image cache · ${formatBytes(it)}" }
-                        ?: "Image cache",
+                    subtitle = uiState.imageCacheBytes?.let { "Downloads · Image cache ${formatBytes(it)}" }
+                        ?: "Downloads · Image cache",
                     onClick = { onEvent(SettingsUiEvent.OnStorageClicked) }
                 )
             }

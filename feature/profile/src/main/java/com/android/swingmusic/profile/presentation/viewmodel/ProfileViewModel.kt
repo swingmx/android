@@ -4,24 +4,29 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.auth.data.avatar.AvatarStore
 import com.android.swingmusic.core.data.util.Resource
+import com.android.swingmusic.downloads.domain.DownloadRepository
 import com.android.swingmusic.profile.domain.AppVersionProvider
 import com.android.swingmusic.profile.domain.ProfileRepository
 import com.android.swingmusic.profile.presentation.event.ProfileUiEffect
 import com.android.swingmusic.profile.presentation.event.ProfileUiEvent
 import com.android.swingmusic.profile.presentation.state.ProfileUiState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 
 @HiltViewModel
 internal class ProfileViewModel @Inject constructor(
     private val profileRepository: ProfileRepository,
     private val avatarStore: AvatarStore,
+    private val downloadRepository: DownloadRepository,
     appVersion: AppVersionProvider
 ) : ViewModel() {
 
@@ -34,6 +39,11 @@ internal class ProfileViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             avatarStore.avatar.collect { avatar -> updateUiState { copy(avatarModel = avatar.model) } }
+        }
+        viewModelScope.launch {
+            combine(downloadRepository.observeTracks(), downloadRepository.observeGroups()) { tracks, groups ->
+                tracks.isNotEmpty() || groups.isNotEmpty()
+            }.collect { hasDownloads -> updateUiState { copy(hasDownloads = hasDownloads) } }
         }
         loadUser()
         loadStats()
@@ -87,7 +97,14 @@ internal class ProfileViewModel @Inject constructor(
             ProfileUiEvent.OnStatsClicked -> _uiEffect.trySend(ProfileUiEffect.NavigateToStats)
             ProfileUiEvent.OnPairDeviceClicked -> _uiEffect.trySend(ProfileUiEffect.NavigateToPairDevice)
             ProfileUiEvent.OnSettingsClicked -> _uiEffect.trySend(ProfileUiEffect.NavigateToSettings)
-            ProfileUiEvent.OnLogOutClicked -> updateUiState { copy(showLogOutDialog = true) }
+            ProfileUiEvent.OnLogOutClicked -> updateUiState {
+                copy(showLogOutDialog = true, deleteDownloadsOnLogOut = false)
+            }
+
+            is ProfileUiEvent.OnDeleteDownloadsChanged -> {
+                if (!_uiState.value.isLoggingOut) updateUiState { copy(deleteDownloadsOnLogOut = event.checked) }
+            }
+
             ProfileUiEvent.OnLogOutDismissed -> {
                 if (!_uiState.value.isLoggingOut) updateUiState { copy(showLogOutDialog = false) }
             }
@@ -135,8 +152,28 @@ internal class ProfileViewModel @Inject constructor(
     private fun logOut() {
         if (_uiState.value.isLoggingOut) return
         updateUiState { copy(isLoggingOut = true) }
-        // The app shell reacts to the session ending and returns to the login screen.
-        viewModelScope.launch { profileRepository.logOut() }
+        val deleteDownloads = _uiState.value.run { hasDownloads && deleteDownloadsOnLogOut }
+        viewModelScope.launch {
+            if (deleteDownloads && !removeDownloads()) {
+                updateUiState { copy(isLoggingOut = false, showLogOutDialog = false) }
+                _uiEffect.trySend(
+                    ProfileUiEffect.ShowMessage("Couldn't delete your downloads, so you're still logged in.")
+                )
+                return@launch
+            }
+            // The app shell reacts to the session ending and returns to the login screen.
+            profileRepository.logOut()
+        }
+    }
+
+    private suspend fun removeDownloads(): Boolean = try {
+        downloadRepository.removeAll()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.tag("Profile").e(e, "Deleting downloads before logout failed")
+        false
     }
 
     private fun updateUiState(block: ProfileUiState.() -> ProfileUiState) {

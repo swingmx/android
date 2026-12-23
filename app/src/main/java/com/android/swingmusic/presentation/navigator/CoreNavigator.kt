@@ -1,5 +1,6 @@
 package com.android.swingmusic.presentation.navigator
 
+import com.android.swingmusic.library.presentation.screen.destinations.DownloadsScreenDestination
 import com.android.swingmusic.library.presentation.screen.destinations.FavouriteCardsScreenDestination
 import com.android.swingmusic.library.presentation.state.FavouriteCardsKind
 import com.android.swingmusic.library.presentation.screen.destinations.FavouriteTracksScreenDestination
@@ -153,6 +154,12 @@ class CoreNavigator(
 
     override fun gotoFavouriteArtists() {
         navController.navigate(FavouriteCardsScreenDestination(kind = FavouriteCardsKind.ARTISTS.name)) {
+            launchSingleTop = true
+        }
+    }
+
+    override fun gotoDownloads() {
+        navController.navigate(DownloadsScreenDestination) {
             launchSingleTop = true
         }
     }

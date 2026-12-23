@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +52,8 @@ import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.search.presentation.event.SearchUiEvent
@@ -59,6 +62,8 @@ import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
 import com.ramcosta.composedestinations.annotation.Destination
@@ -72,9 +77,12 @@ fun ViewAllSearchResults(
     viewAllType: String,
     navigator: CommonNavigator,
     mediaControllerViewModel: MediaControllerViewModel,
-    searchViewModel: SearchViewModel
+    searchViewModel: SearchViewModel,
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val searchState by searchViewModel.searchState.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val playerUiState by mediaControllerViewModel.playerUiState.collectAsState()
     val baseUrl by mediaControllerViewModel.baseUrl.collectAsState()
 
@@ -115,7 +123,7 @@ fun ViewAllSearchResults(
         else -> ""
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(searchState.isOfflineResults) {
         searchViewModel.onSearchUiEvent(
             SearchUiEvent.OnClearSearchAllResources
         )
@@ -151,49 +159,51 @@ fun ViewAllSearchResults(
             },
             modifier = Modifier.padding(outerPadding),
             topBar = {
-                Column(
-                    modifier = Modifier.padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 16.dp,
-                        bottom = 4.dp
-                    )
-                ) {
-                    Text(
-                        text = "Search",
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
+                Column {
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 16.dp,
+                            bottom = 4.dp
+                        )
                     ) {
                         Text(
-                            text = viewAllType.replaceFirstChar { it.uppercase() },
-                            style = TextStyle(
-                                fontSize = 11.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            text = "Search",
+                            style = MaterialTheme.typography.headlineMedium
                         )
 
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .36F))
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = viewAllType.replaceFirstChar { it.uppercase() },
+                                style = TextStyle(
+                                    fontSize = 11.sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            )
 
-                        Text(
-                            text = "\"${searchParams}\"",
-                            style = TextStyle(
-                                fontSize = 11.sp
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
-                        )
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .36F))
+                            )
+
+                            Text(
+                                text = "\"${searchParams}\"",
+                                style = TextStyle(
+                                    fontSize = 11.sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .80F)
+                            )
+                        }
                     }
                 }
             }
@@ -220,7 +230,11 @@ fun ViewAllSearchResults(
                         clickedTrack = track,
                         baseUrl = baseUrl ?: "",
                         currentArtisthash = null,
-                        bottomSheetItems = trackMenuItems(track),
+                        bottomSheetItems = trackMenuItems(
+                            track,
+                            download = downloadStatuses[track.trackHash].toMenuOption(),
+                            upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
+                        ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
                         },
@@ -230,6 +244,17 @@ fun ViewAllSearchResults(
                                 return@CustomTrackBottomSheet
                             }
                             when (sheetAction) {
+                                is BottomSheetAction.Download ->
+                                    startDownload { trackDownloadsViewModel.download(sheetTrack) }
+
+                                is BottomSheetAction.RemoveDownload ->
+                                    trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
+                                is BottomSheetAction.UpgradeDownload -> {
+                                    trackDownloadsViewModel.upgradeQuality(sheetTrack.trackHash)
+                                    scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                                }
+
                                 is BottomSheetAction.GotoAlbum -> {
                                     navigator.gotoAlbumWithInfo(sheetTrack.albumHash)
                                 }
@@ -382,6 +407,7 @@ fun ViewAllSearchResults(
                                                         ?: ""),
                                             playbackState = playerUiState.playbackState,
                                             baseUrl = baseUrl ?: "",
+                                            download = downloadStatuses[track.trackHash].toIndicator(),
                                             onClickTrackItem = {
                                                 mediaControllerViewModel.onQueueEvent(
                                                     QueueEvent.RecreateQueue(
@@ -396,10 +422,24 @@ fun ViewAllSearchResults(
                                                 showTrackBottomSheet = true
                                             }
                                         )
+                                    }
 
-                                        if (index == tracks.data?.lastIndex) {
-                                            Spacer(modifier = Modifier.height(250.dp))
+                                    if (searchState.isOfflineResults) {
+                                        item {
+                                            OfflineResultsCard(
+                                                isChecking = searchState.isCheckingServer,
+                                                onRetry = {
+                                                    searchViewModel.onSearchUiEvent(
+                                                        SearchUiEvent.OnRetrySearchTopResults
+                                                    )
+                                                },
+                                                onViewDownloads = { navigator.gotoDownloads() }
+                                            )
                                         }
+                                    }
+
+                                    item {
+                                        Spacer(modifier = Modifier.height(250.dp))
                                     }
                                 }
                             }
@@ -427,6 +467,20 @@ fun ViewAllSearchResults(
                                                 navigator.gotoAlbumWithInfo(it)
                                             }
                                         )
+                                    }
+
+                                    if (searchState.isOfflineResults) {
+                                        item(span = { GridItemSpan(2) }) {
+                                            OfflineResultsCard(
+                                                isChecking = searchState.isCheckingServer,
+                                                onRetry = {
+                                                    searchViewModel.onSearchUiEvent(
+                                                        SearchUiEvent.OnRetrySearchTopResults
+                                                    )
+                                                },
+                                                onViewDownloads = { navigator.gotoDownloads() }
+                                            )
+                                        }
                                     }
 
                                     item(span = { GridItemSpan(2) }) {
@@ -458,6 +512,20 @@ fun ViewAllSearchResults(
                                                 navigator.gotoArtistInfo(artistHash)
                                             }
                                         )
+                                    }
+
+                                    if (searchState.isOfflineResults) {
+                                        item(span = { GridItemSpan(2) }) {
+                                            OfflineResultsCard(
+                                                isChecking = searchState.isCheckingServer,
+                                                onRetry = {
+                                                    searchViewModel.onSearchUiEvent(
+                                                        SearchUiEvent.OnRetrySearchTopResults
+                                                    )
+                                                },
+                                                onViewDownloads = { navigator.gotoDownloads() }
+                                            )
+                                        }
                                     }
 
                                     item(span = { GridItemSpan(2) }) {

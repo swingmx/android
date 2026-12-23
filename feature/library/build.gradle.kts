@@ -42,6 +42,7 @@ dependencies {
     // Local Modules
     implementation(project(":auth"))
     implementation(project(":core"))
+    implementation(project(":downloads"))
     implementation(project(":network"))
     implementation(project(":feature:player"))
     implementation(project(":feature:playlist"))

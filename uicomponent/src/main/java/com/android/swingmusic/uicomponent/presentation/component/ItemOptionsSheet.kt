@@ -102,6 +102,9 @@ private val searchOnServices = listOf(
     },
 )
 
+/** A row of an options sheet: a drawable [icon], its [label] and what tapping it does. */
+class ItemOption(@DrawableRes val icon: Int, val label: String, val onClick: () -> Unit)
+
 /** Options for a whole album or artist, opened from the ⋯ button in the top bar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,6 +122,8 @@ fun ItemOptionsSheet(
     onAddToCollection: (() -> Unit)? = null,
     brandColours: Boolean = false,
     onToggleBrandColours: () -> Unit = {},
+    /** Extra rows shown after the add-to rows, such as the download actions. */
+    extraOptions: List<ItemOption> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -241,6 +246,13 @@ fun ItemOptionsSheet(
                     icon = rememberVectorPainter(Icons.Rounded.LibraryAdd),
                     label = "Add to Collection",
                     onClick = { hideThen(addToCollection) }
+                )
+            }
+            extraOptions.forEach { option ->
+                OptionRow(
+                    icon = painterResource(option.icon),
+                    label = option.label,
+                    onClick = { hideThen(option.onClick) }
                 )
             }
             OptionRow(

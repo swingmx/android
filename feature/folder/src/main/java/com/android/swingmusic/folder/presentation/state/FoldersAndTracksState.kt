@@ -22,5 +22,6 @@ data class FoldersWithPagingTracksState(
 )
 
 data class FoldersContentPagingState(
-    val pagingContent: Flow<PagingData<FolderContentItem>> = emptyFlow()
+    val pagingContent: Flow<PagingData<FolderContentItem>> = emptyFlow(),
+    val path: String = ""
 )

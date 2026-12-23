@@ -5,6 +5,8 @@ import com.android.swingmusic.core.domain.model.Album
 import com.android.swingmusic.core.domain.model.Artist
 import com.android.swingmusic.core.domain.model.Playlist
 import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.DownloadedTrack
 import com.android.swingmusic.library.domain.FavouriteType
 import com.android.swingmusic.library.domain.FavouritesPage
 import com.android.swingmusic.library.domain.FavouritesRepository
@@ -19,6 +21,10 @@ fun track(hash: String, favourite: Boolean = true) = Track(
     album = "Album", albumTrackArtists = emptyList(), albumHash = "album-$hash", trackArtists = emptyList(),
     bitrate = 320, duration = 180, filepath = "/music/$hash.flac", folder = "/music", image = "",
     isFavorite = favourite, title = "Track $hash", trackHash = hash, disc = 1, trackNumber = 1
+)
+
+fun downloadedTrack(hash: String, state: DownloadState = DownloadState.COMPLETED) = DownloadedTrack(
+    track = track(hash), state = state, bytes = 100, pinned = false, quality = "original", failure = null
 )
 
 fun album(hash: String) = Album(

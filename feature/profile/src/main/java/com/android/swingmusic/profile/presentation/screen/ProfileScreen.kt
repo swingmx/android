@@ -54,6 +54,9 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -256,6 +259,9 @@ private fun ProfileScreenContent(
     if (uiState.showLogOutDialog) {
         LogOutDialog(
             isLoggingOut = uiState.isLoggingOut,
+            showDeleteDownloads = uiState.hasDownloads,
+            deleteDownloads = uiState.deleteDownloadsOnLogOut,
+            onDeleteDownloadsChange = { onEvent(ProfileUiEvent.OnDeleteDownloadsChanged(it)) },
             onConfirm = { onEvent(ProfileUiEvent.OnLogOutConfirmed) },
             onDismiss = { onEvent(ProfileUiEvent.OnLogOutDismissed) }
         )
@@ -652,16 +658,45 @@ private fun StatsError(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun LogOutDialog(isLoggingOut: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun LogOutDialog(
+    isLoggingOut: Boolean,
+    showDeleteDownloads: Boolean,
+    deleteDownloads: Boolean,
+    onDeleteDownloadsChange: (Boolean) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null) },
         title = { Text("Log out?") },
         text = {
-            Text(
-                "You'll need to scan a pairing code or log in again. Playback stops and your " +
-                    "queue is cleared.\n\nThe server address stays filled in on the login screen."
-            )
+            Column {
+                Text(
+                    "You'll need to scan a pairing code or log in again. Playback stops and your " +
+                        "queue is cleared.\n\nThe server address stays filled in on the login screen."
+                )
+                if (showDeleteDownloads) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .toggleable(
+                                value = deleteDownloads,
+                                enabled = !isLoggingOut,
+                                role = Role.Checkbox,
+                                onValueChange = onDeleteDownloadsChange
+                            )
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = deleteDownloads, onCheckedChange = null, enabled = !isLoggingOut)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("Also delete downloads")
+                    }
+                }
+            }
         },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = !isLoggingOut) {

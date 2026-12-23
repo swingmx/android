@@ -44,6 +44,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":network"))
     implementation(project(":uicomponent"))
+    implementation(project(":downloads"))
     implementation(project(":feature:player"))
     implementation(project(":feature:settings"))
     // Common

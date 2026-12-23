@@ -50,6 +50,7 @@ dependencies {
     api(libs.androidx.compose.animation.graphics)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation("androidx.activity:activity-compose:${libs.versions.activityKtx.get()}")
 
     // Android Testing
     testImplementation(libs.junit)

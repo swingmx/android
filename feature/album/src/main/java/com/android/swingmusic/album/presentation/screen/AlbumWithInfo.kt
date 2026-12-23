@@ -1,5 +1,6 @@
 package com.android.swingmusic.album.presentation.screen
 
+import com.android.swingmusic.album.presentation.state.AlbumWithInfoState
 import com.android.swingmusic.playlist.domain.toPlaylistTarget
 import android.annotation.SuppressLint
 import android.content.res.Configuration
@@ -86,6 +87,16 @@ import com.android.swingmusic.core.domain.model.Genre
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.BottomSheetAction
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadGroupKind
+import com.android.swingmusic.downloads.domain.DownloadGroupStatus
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
+import com.android.swingmusic.downloads.domain.asGroupStatus
+import com.android.swingmusic.downloads.presentation.groupDownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.groupDownloadCounts
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
@@ -95,12 +106,22 @@ import com.android.swingmusic.playlist.presentation.screen.AddToCollectionSheet
 import com.android.swingmusic.playlist.domain.CollectionTarget
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
+import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
 import com.android.swingmusic.uicomponent.presentation.component.FavoriteAndMoreActions
+import com.android.swingmusic.uicomponent.presentation.component.GroupDownloadButton
+import com.android.swingmusic.uicomponent.presentation.component.LargeDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.MobileDataDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.NotEnoughStorageDialog
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.ItemOptionsSheet
 import com.android.swingmusic.uicomponent.presentation.component.OptionsItemType
 import com.android.swingmusic.uicomponent.presentation.component.ScrimTopBar
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.ItemOption
+import com.android.swingmusic.uicomponent.presentation.component.groupDownloadOptions
+import com.android.swingmusic.downloads.presentation.groupHasPending
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
 import com.android.swingmusic.uicomponent.presentation.component.PlayAndShuffleButtons
@@ -138,7 +159,12 @@ fun AlbumWithInfo(
     onToggleTrackFavorite: (trackHash: String, isFavorite: Boolean) -> Unit,
     onGetSheetAction: (track: Track, sheetAction: BottomSheetAction) -> Unit,
     onGotoArtist: (hash: String) -> Unit,
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
+    downloadButton: @Composable () -> Unit = {},
+    downloadOptions: @Composable () -> List<ItemOption> = { emptyList() },
+    isOfflineCopy: Boolean = false,
 ) {
+    val extraOptions = downloadOptions()
     val versionContainerColor = Color(0x26DACC32)
     val versionTextColor = Color(0xFFDACC32)
 
@@ -163,7 +189,7 @@ fun AlbumWithInfo(
     }
 
     Scaffold {
-        if (showOptionsSheet) {
+        if (showOptionsSheet && !isOfflineCopy) {
             val artistNames = albumInfo.albumArtists.joinToString(", ") { it.name }
             ItemOptionsSheet(
                 type = OptionsItemType.ALBUM,
@@ -178,11 +204,12 @@ fun AlbumWithInfo(
                 onAddToPlaylist = { showAddToPlaylistSheet = true },
                 onAddToCollection = { showAddToCollectionSheet = true },
                 brandColours = searchOnBrandColours,
-                onToggleBrandColours = onToggleSearchOnBrandColours
+                onToggleBrandColours = onToggleSearchOnBrandColours,
+                extraOptions = extraOptions
             )
         }
 
-        if (showAddToCollectionSheet) {
+        if (showAddToCollectionSheet && !isOfflineCopy) {
             AddToCollectionSheet(
                 target = CollectionTarget(
                     type = CollectionTarget.Type.ALBUM,
@@ -195,7 +222,7 @@ fun AlbumWithInfo(
             )
         }
 
-        if (showAddToPlaylistSheet) {
+        if (showAddToPlaylistSheet && !isOfflineCopy) {
             AddToPlaylistSheet(
                 target = PlaylistTarget(
                     type = PlaylistTarget.Type.ALBUM,
@@ -242,7 +269,16 @@ fun AlbumWithInfo(
                     isFavorite = track.isFavorite,
                     clickedTrack = track,
                     baseUrl = baseUrl,
-                    bottomSheetItems = trackMenuItems(track, hide = setOf(TrackMenuOption.GotoAlbum)),
+                    bottomSheetItems = trackMenuItems(
+                        track,
+                        hide = if (isOfflineCopy) {
+                            setOf(TrackMenuOption.GotoAlbum, TrackMenuOption.AddToPlaylist)
+                        } else {
+                            setOf(TrackMenuOption.GotoAlbum)
+                        },
+                        download = downloadStatuses[track.trackHash].toMenuOption(),
+                        upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
+                    ),
                     onHideBottomSheet = {
                         showTrackBottomSheet = it
                     },
@@ -405,19 +441,27 @@ fun AlbumWithInfo(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                item {
-                                    Text(
-                                        text = albumInfo.date.formatDate("yyyy"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75F),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                if (isOfflineCopy) {
+                                    item {
+                                        OfflineCopyHint(modifier = Modifier.padding(end = 12.dp))
+                                    }
                                 }
 
-                                item {
-                                    Spacer(modifier = Modifier.width(12.dp))
+                                if (albumInfo.date > 0) {
+                                    item {
+                                        Text(
+                                            text = albumInfo.date.formatDate("yyyy"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75F),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    item {
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                    }
                                 }
 
                                 items(albumInfo.versions) { version ->
@@ -483,6 +527,7 @@ fun AlbumWithInfo(
                             showMenuIcon = true,
                             isCurrentTrack = track.trackHash == currentTrack?.trackHash,
                             playbackState = playbackState,
+                            download = downloadStatuses[track.trackHash].asGroupStatus().toIndicator(),
                             onClickTrackItem = {
                                 val trackIndex = sortedTracks.indexOf(track)
                                 if (trackIndex != -1) {
@@ -559,24 +604,26 @@ fun AlbumWithInfo(
                                     modifier = Modifier.padding(horizontal = 20.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = albumInfo.date.formatDate("MMMM d, yyyy")
-                                            .uppercase(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(horizontal = 12.dp)
-                                            .size(4.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                MaterialTheme.colorScheme.onSurface.copy(alpha = .75F)
-                                            )
-                                    )
+                                    if (albumInfo.date > 0) {
+                                        Text(
+                                            text = albumInfo.date.formatDate("MMMM d, yyyy")
+                                                .uppercase(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp)
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = .75F)
+                                                )
+                                        )
+                                    }
                                     Text(
                                         text = albumInfo.trackCount.formattedTrackCount()
                                             .uppercase(),
@@ -628,13 +675,16 @@ fun AlbumWithInfo(
                 listState = listState,
                 onBack = onClickBack,
                 actions = {
-                    FavoriteAndMoreActions(
-                        isFavorite = albumInfo.isFavorite,
-                        onToggleFavorite = {
-                            onToggleAlbumFavorite(albumInfo.isFavorite, albumInfo.albumHash)
-                        },
-                        onClickMore = { showOptionsSheet = true }
-                    )
+                    downloadButton()
+                    if (!isOfflineCopy) {
+                        FavoriteAndMoreActions(
+                            isFavorite = albumInfo.isFavorite,
+                            onToggleFavorite = {
+                                onToggleAlbumFavorite(albumInfo.isFavorite, albumInfo.albumHash)
+                            },
+                            onClickMore = { showOptionsSheet = true }
+                        )
+                    }
                 }
             )
         }
@@ -647,6 +697,7 @@ fun AlbumWithInfo(
 @Composable
 fun AlbumWithInfoScreen(
     albumWithInfoViewModel: AlbumWithInfoViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
     mediaControllerViewModel: MediaControllerViewModel,
     navigator: CommonNavigator,
     albumHash: String,
@@ -663,6 +714,8 @@ fun AlbumWithInfoScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val searchOnBrandColours by albumWithInfoViewModel.searchOnBrandColours.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
 
     fun albumSource() = QueueSource.ALBUM(
         albumHash = albumHash,
@@ -853,8 +906,45 @@ fun AlbumWithInfoScreen(
                                     )
                                 )
                             },
+                            isOfflineCopy = albumWithInfoState.isOfflineCopy,
+                            downloadStatuses = downloadStatuses,
+                            downloadButton = {
+                                albumWithInfoState.downloadGroup(albumHash)?.let { (group, tracks) ->
+                                    AlbumDownloadButton(
+                                        group = group,
+                                        statuses = downloadStatuses,
+                                        viewModel = trackDownloadsViewModel,
+                                        onDownload = { trackDownloadsViewModel.requestGroupDownload(tracks, group) }
+                                    )
+                                }
+                            },
+                            downloadOptions = {
+                                albumWithInfoState.downloadGroup(albumHash)?.let { (group, tracks) ->
+                                    val groups by trackDownloadsViewModel.groups.collectAsState()
+                                    groupDownloadOptions(
+                                        state = groupDownloadStatus(group.id, groups, downloadStatuses).toIndicator(),
+                                        name = group.name,
+                                        hasPending = groupHasPending(group.id, groups, downloadStatuses),
+                                        onDownload = { trackDownloadsViewModel.requestGroupDownload(tracks, group) },
+                                        onPause = { trackDownloadsViewModel.stopGroup(group.id) },
+                                        onCancelPending = { trackDownloadsViewModel.cancelPending(group.id) },
+                                        onRemove = { trackDownloadsViewModel.removeGroup(group.id) }
+                                    )
+                                }.orEmpty()
+                            },
                             onGetSheetAction = { track, sheetAction ->
                                 when (sheetAction) {
+                                    is BottomSheetAction.Download ->
+                                        startDownload { trackDownloadsViewModel.download(track) }
+
+                                    is BottomSheetAction.RemoveDownload ->
+                                        trackDownloadsViewModel.remove(track.trackHash)
+
+                                    is BottomSheetAction.UpgradeDownload -> {
+                                        trackDownloadsViewModel.upgradeQuality(track.trackHash)
+                                        showQueueSnackbar(UPGRADE_DOWNLOAD_MESSAGE)
+                                    }
+
                                     is BottomSheetAction.GotoFolder -> {
                                         navigator.gotoSourceFolder(
                                             sheetAction.name,
@@ -909,11 +999,15 @@ fun AlbumWithInfoScreen(
                                 navigator.gotoArtistInfo(artistHash = hash)
                             },
                             onToggleTrackFavorite = { trackHash, isFavorite ->
-                                albumWithInfoViewModel.onAlbumWithInfoUiEvent(
-                                    AlbumWithInfoUiEvent.OnToggleAlbumTrackFavorite(
-                                        trackHash, isFavorite,
+                                if (albumWithInfoState.isOfflineCopy) {
+                                    showQueueSnackbar("Favourites can't be changed offline")
+                                } else {
+                                    albumWithInfoViewModel.onAlbumWithInfoUiEvent(
+                                        AlbumWithInfoUiEvent.OnToggleAlbumTrackFavorite(
+                                            trackHash, isFavorite,
+                                        )
                                     )
-                                )
+                                }
                             }
                         )
                     }
@@ -921,6 +1015,93 @@ fun AlbumWithInfoScreen(
             }
         }
     }
+}
+
+@Composable
+private fun OfflineCopyHint(modifier: Modifier = Modifier) {
+    Text(
+        modifier = modifier
+            .clip(RoundedCornerShape(14))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .12F))
+            .padding(horizontal = 5.dp, vertical = 4.dp),
+        text = "OFFLINE COPY",
+        maxLines = 1,
+        fontWeight = FontWeight.SemiBold,
+        style = TextStyle(
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .85F)
+        )
+    )
+}
+
+/**
+ * The album as a download group with the tracks to hand over. Offline only the tracks already
+ * saved with the album are known, so an album never downloaded gives null.
+ */
+private fun AlbumWithInfoState.downloadGroup(albumHash: String): Pair<DownloadGroup, List<Track>>? {
+    val albumInfo = infoResource.data?.albumInfo ?: return null
+    val tracks = if (isOfflineCopy) offlineGroupTracks else orderedTracks
+    if (tracks.isEmpty()) return null
+    return DownloadGroup(
+        id = DownloadGroup.albumId(albumHash),
+        kind = DownloadGroupKind.ALBUM,
+        name = albumInfo.title,
+        image = albumInfo.image,
+        snapshot = snapshot
+    ) to tracks
+}
+
+@Composable
+private fun AlbumDownloadButton(
+    group: DownloadGroup,
+    statuses: Map<String, DownloadStatus>,
+    viewModel: TrackDownloadsViewModel,
+    onDownload: () -> Unit,
+) {
+    val groups by viewModel.groups.collectAsState()
+    val prompt by viewModel.groupDownloadPrompt.collectAsState()
+
+    val (completedCount, totalCount) = groupDownloadCounts(group.id, groups, statuses)
+
+    GroupDownloadButton(
+        state = groupDownloadStatus(group.id, groups, statuses).toIndicator(),
+        name = group.name,
+        onDownload = onDownload,
+        onStop = { viewModel.stopGroup(group.id) },
+        onRemove = { viewModel.removeGroup(group.id) },
+        completedCount = completedCount,
+        totalCount = totalCount
+    )
+
+    when (val current = prompt) {
+        is GroupDownloadPrompt.LargeDownload -> LargeDownloadDialog(
+            trackCount = current.trackCount,
+            estimatedBytes = current.estimatedBytes,
+            onConfirm = viewModel::confirmGroupDownloadPrompt,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        GroupDownloadPrompt.MobileData -> MobileDataDownloadDialog(
+            onConfirm = viewModel::confirmGroupDownloadPrompt,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        is GroupDownloadPrompt.NotEnoughStorage -> NotEnoughStorageDialog(
+            estimatedBytes = current.estimatedBytes,
+            freeBytes = current.freeBytes,
+            onDismiss = viewModel::dismissGroupDownloadPrompt
+        )
+
+        null -> Unit
+    }
+}
+
+private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
+    DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
+    is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
+    is DownloadGroupStatus.Partial -> DownloadIndicator.Partial(progress)
+    DownloadGroupStatus.Downloaded -> DownloadIndicator.Downloaded
+    is DownloadGroupStatus.Failed -> DownloadIndicator.Failed
 }
 
 private fun Int.trackCountLabel(): String = if (this == 1) "1 track" else "$this tracks"

@@ -12,4 +12,8 @@ internal data class FavouriteTracksUiState(
     val total: Int? = null,
     val isLoadingMoreTracks: Boolean = false,
     val endReached: Boolean = false,
+    /** True while every favourite is fetched for a download. */
+    val isPreparingDownload: Boolean = false,
+    /** True when the server couldn't be reached and the page shows the downloaded favourites. */
+    val isOfflineCopy: Boolean = false,
 )

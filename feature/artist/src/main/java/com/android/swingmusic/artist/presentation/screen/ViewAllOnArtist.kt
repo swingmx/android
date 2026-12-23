@@ -46,12 +46,17 @@ import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
 import com.android.swingmusic.uicomponent.presentation.theme.SwingMusicTheme
 import com.ramcosta.composedestinations.annotation.Destination
@@ -72,7 +77,8 @@ private fun ViewAllOnArtist(
     onToggleTrackFavorite: (trackHash: String, isFavorite: Boolean) -> Unit,
     onClickAlbum: (hash: String) -> Unit,
     onGetSheetAction: (track: Track, sheetAction: BottomSheetAction) -> Unit,
-    onGotoArtist: (hash: String) -> Unit
+    onGotoArtist: (hash: String) -> Unit,
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
 ) {
     val gridState = rememberLazyGridState()
     val sheetState = rememberModalBottomSheetState()
@@ -135,7 +141,9 @@ private fun ViewAllOnArtist(
                         currentArtisthash = artistHash,
                         bottomSheetItems = trackMenuItems(
                             track,
-                            gotoArtistEnabled = artistHash != track.trackHash && track.trackArtists.size != 1
+                            gotoArtistEnabled = artistHash != track.trackHash && track.trackArtists.size != 1,
+                            download = downloadStatuses[track.trackHash].toMenuOption(),
+                            upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
                         ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
@@ -168,6 +176,7 @@ private fun ViewAllOnArtist(
                             playbackState = playbackState,
                             showMenuIcon = true,
                             isCurrentTrack = track.trackHash == playingTrackHash,
+                            download = downloadStatuses[track.trackHash].toIndicator(),
                             onClickTrackItem = {
                                 onClickArtistTrack(tracks, index)
                             },
@@ -228,8 +237,11 @@ fun ViewAllScreenOnArtist(
     artistName: String,
     baseUrl: String,
     artistInfoViewModel: ArtistInfoViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val artistInfoState = artistInfoViewModel.artistInfoState.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val playerUiState = mediaControllerViewModel.playerUiState.collectAsState()
 
     val artistData = artistInfoState.value.infoResource.data
@@ -275,8 +287,20 @@ fun ViewAllScreenOnArtist(
                 onClickAlbum = {
                     commonNavigator.gotoAlbumWithInfo(it)
                 },
+                downloadStatuses = downloadStatuses,
                 onGetSheetAction = { track, sheetAction ->
                     when (sheetAction) {
+                        is BottomSheetAction.Download ->
+                            startDownload { trackDownloadsViewModel.download(track) }
+
+                        is BottomSheetAction.RemoveDownload ->
+                            trackDownloadsViewModel.remove(track.trackHash)
+
+                        is BottomSheetAction.UpgradeDownload -> {
+                            trackDownloadsViewModel.upgradeQuality(track.trackHash)
+                            scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                        }
+
                         is BottomSheetAction.GotoAlbum -> {
                             commonNavigator.gotoAlbumWithInfo(track.albumHash)
                         }

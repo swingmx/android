@@ -13,16 +13,14 @@ import com.android.swingmusic.database.data.dao.QueueDao
 import com.android.swingmusic.database.data.mapper.toEntity
 import com.android.swingmusic.database.data.mapper.toModel
 import com.android.swingmusic.database.domain.model.LastPlayedTrack
+import com.android.swingmusic.downloads.data.PendingPlayQueue
 import com.android.swingmusic.network.data.api.service.NetworkApiService
 import com.android.swingmusic.network.data.dto.ToggleFavoriteRequest
-import com.android.swingmusic.network.data.mapper.toDto
-import com.android.swingmusic.network.domain.model.LogTrackRequest
 import com.android.swingmusic.player.domain.repository.PlayerRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import retrofit2.HttpException
 import timber.log.Timber
-import java.sql.Timestamp
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -31,7 +29,8 @@ class DataPlayerRepository @Inject constructor(
     private val queueDao: QueueDao,
     private val lastPlayedTrackDao: LastPlayedTrackDao,
     private val networkApiService: NetworkApiService,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val pendingPlayQueue: PendingPlayQueue
 ) : PlayerRepository {
 
     override suspend fun insertQueue(track: List<Track>) {
@@ -72,30 +71,13 @@ class DataPlayerRepository @Inject constructor(
         playDuration: Int,
         source: String
     ) {
-        try {
-            val baseUrl = BaseUrlHolder.baseUrl ?: authRepository.getBaseUrl()
-
-            val timeStamp = Timestamp.from(Instant.now()).toInstant().epochSecond
-            val logRequest = LogTrackRequest(
-                trackHash = track.trackHash,
-                duration = playDuration,
-                timestamp = timeStamp,
-                source = source
-            ).toDto()
-
-            networkApiService.logLastPlayedTrackToServer(
-                logTrackRequest = logRequest,
-                url = "${baseUrl}logger/track/log",
-                bearerToken = authRepository.requireBearerToken()
-            )
-
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: HttpException) {
-            Timber.tag("PLAYER").w(e, "Couldn't log the play to the server")
-        } catch (e: Exception) {
-            Timber.tag("PLAYER").e(e, "Couldn't log the play to the server")
-        }
+        // Queued first, so a play made offline or cut short by a dropped connection still arrives.
+        pendingPlayQueue.record(
+            trackHash = track.trackHash,
+            timestamp = Instant.now().epochSecond,
+            durationSec = playDuration,
+            source = source
+        )
     }
 
     override suspend fun addTrackToFavorite(trackHash: String): Flow<Resource<Boolean>> {

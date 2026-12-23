@@ -5,18 +5,29 @@ import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.auth.data.avatar.AvatarStore
 import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.HomeItem
+import com.android.swingmusic.core.domain.model.Mix
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadGroupKind
+import com.android.swingmusic.downloads.domain.DownloadGroupStatus
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.downloadGroupStatus
 import com.android.swingmusic.home.domain.HomeRepository
 import com.android.swingmusic.home.presentation.event.HomeUiEffect
 import com.android.swingmusic.home.presentation.event.HomeUiEvent
 import com.android.swingmusic.home.presentation.state.HomeUiState
+import com.android.swingmusic.home.presentation.state.downloadGroupId
 import com.android.swingmusic.home.presentation.state.key
+import com.android.swingmusic.home.presentation.state.toDownloadGroup
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -26,6 +37,7 @@ import javax.inject.Inject
 internal class HomeViewModel @Inject constructor(
     private val homeRepository: HomeRepository,
     private val avatarStore: AvatarStore,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -45,6 +57,27 @@ internal class HomeViewModel @Inject constructor(
                 _uiState.update { it.copy(avatarModel = avatar.model, avatarInitials = avatar.initials) }
             }
         }
+        viewModelScope.launch {
+            downloadRepository.observeTracks()
+                .map { it.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { hasDownloads -> updateUiState { copy(hasDownloads = hasDownloads) } }
+        }
+        viewModelScope.launch {
+            combine(downloadRepository.observeGroups(), downloadRepository.observeStatus()) { groups, statuses ->
+                val mixes = groups.filter { it.kind == DownloadGroupKind.MIX }
+                val downloads = mixes.associate { it.id to downloadGroupStatus(it.trackHashes, statuses) }
+                val counts = mixes.associate { mix ->
+                    val completed = mix.trackHashes.count { statuses[it]?.state == DownloadState.COMPLETED }
+                    mix.id to (completed to mix.trackHashes.size)
+                }
+                downloads to counts
+            }
+                .distinctUntilChanged()
+                .collect { (mixDownloads, counts) ->
+                    updateUiState { copy(mixDownloads = mixDownloads, mixDownloadCounts = counts) }
+                }
+        }
     }
 
     fun onEvent(event: HomeUiEvent) {
@@ -56,6 +89,25 @@ internal class HomeViewModel @Inject constructor(
             is HomeUiEvent.OnItemClicked -> onItemClicked(event.item)
             is HomeUiEvent.OnPlayTrackClicked ->
                 _uiEffect.trySend(HomeUiEffect.PlayTracks(listOf(event.track), QueueSource.UNKNOWN))
+
+            HomeUiEvent.OnOpenDownloadsClicked -> _uiEffect.trySend(HomeUiEffect.NavigateToDownloads)
+            is HomeUiEvent.OnMixDownloadClicked -> onMixDownloadClicked(event.mix)
+            HomeUiEvent.OnRemoveMixDownloadConfirmed -> {
+                _uiState.value.mixPendingRemoval?.let {
+                    _uiEffect.trySend(HomeUiEffect.RemoveDownload(it.downloadGroupId))
+                }
+                updateUiState { copy(mixPendingRemoval = null) }
+            }
+
+            HomeUiEvent.OnRemoveMixDownloadDismissed -> updateUiState { copy(mixPendingRemoval = null) }
+            HomeUiEvent.OnStopMixDownloadConfirmed -> {
+                _uiState.value.mixPendingStop?.let {
+                    _uiEffect.trySend(HomeUiEffect.StopDownload(it.downloadGroupId))
+                }
+                updateUiState { copy(mixPendingStop = null) }
+            }
+
+            HomeUiEvent.OnStopMixDownloadDismissed -> updateUiState { copy(mixPendingStop = null) }
         }
     }
 
@@ -168,6 +220,33 @@ internal class HomeViewModel @Inject constructor(
                 is Resource.Loading -> Unit
             }
             updateUiState { copy(loadingItemKey = null) }
+        }
+    }
+
+    private fun onMixDownloadClicked(mix: Mix) {
+        val state = _uiState.value
+        if (state.preparingMixDownloadId != null) return
+        when (state.mixDownloadStatus(mix)) {
+            DownloadGroupStatus.NotDownloaded, is DownloadGroupStatus.Failed -> downloadMix(mix)
+            is DownloadGroupStatus.Partial -> downloadMix(mix, resume = true)
+            is DownloadGroupStatus.InProgress -> updateUiState { copy(mixPendingStop = mix) }
+            DownloadGroupStatus.Downloaded -> updateUiState { copy(mixPendingRemoval = mix) }
+        }
+    }
+
+    /** With [resume] a mix whose tracks can't be loaded still carries on with what it was downloaded with. */
+    private fun downloadMix(mix: Mix, resume: Boolean = false) {
+        updateUiState { copy(preparingMixDownloadId = mix.id) }
+        viewModelScope.launch {
+            val tracks = (homeRepository.getMixTracks(mix) as? Resource.Success)?.data
+            updateUiState { copy(preparingMixDownloadId = null) }
+            _uiEffect.trySend(
+                when {
+                    !tracks.isNullOrEmpty() -> HomeUiEffect.DownloadTracks(tracks, mix.toDownloadGroup())
+                    resume -> HomeUiEffect.ResumeDownload(mix.downloadGroupId)
+                    else -> HomeUiEffect.ShowSnackBar("Couldn't load this mix's tracks")
+                }
+            )
         }
     }
 

@@ -27,6 +27,7 @@ include(":auth")
 include(":database")
 include(":network")
 include(":uicomponent")
+include(":downloads")
 
 // Feature Modules
 include(":feature:folder")

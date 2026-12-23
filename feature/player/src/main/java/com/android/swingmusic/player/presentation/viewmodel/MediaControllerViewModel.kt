@@ -14,6 +14,8 @@ import androidx.media3.session.MediaController
 import com.android.swingmusic.auth.domain.repository.AuthRepository
 import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.Track
+import com.android.swingmusic.downloads.domain.DownloadRepository
+import com.android.swingmusic.downloads.domain.DownloadState
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
 import com.android.swingmusic.core.domain.util.RepeatMode
@@ -60,6 +62,7 @@ class MediaControllerViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val vibrator: Vibrator,
     private val settings: AppSettingsRepository,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
     private val _baseUrl: MutableStateFlow<String?> = MutableStateFlow(null)
     val baseUrl: StateFlow<String?> get() = _baseUrl
@@ -69,6 +72,7 @@ class MediaControllerViewModel @Inject constructor(
     private var workingQueue: MutableList<Track> = mutableListOf()
     private var shuffledQueue: MutableList<Track> = mutableListOf()
     private var trackToLog: Track? = null
+    private var downloadedTrackHashes: Set<String> = emptySet()
 
     private var durationPlayedSec: Long = 0L
     private val playbackMutex = Mutex()
@@ -91,6 +95,11 @@ class MediaControllerViewModel @Inject constructor(
             mediaController?.repeatMode = saved.toPlayerRepeatMode()
         }
         refreshBaseUrl()
+        viewModelScope.launch {
+            downloadRepository.observeStatus().collect { statuses ->
+                downloadedTrackHashes = statuses.filterValues { it.state == DownloadState.COMPLETED }.keys
+            }
+        }
     }
 
     fun refreshBaseUrl() {
@@ -305,6 +314,7 @@ class MediaControllerViewModel @Inject constructor(
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun createMediaItem(id: Int, track: Track): MediaItem {
         val encodedFilePath = Uri.encode(track.filepath)
         val uriString = "${_baseUrl.value}file/${track.trackHash}/legacy?filepath=$encodedFilePath"
@@ -322,6 +332,7 @@ class MediaControllerViewModel @Inject constructor(
 
         return MediaItem.Builder()
             .setUri(uri)
+            .setCustomCacheKey(track.trackHash)
             .setMediaId(id.toString())
             .setMediaMetadata(mediaMetadata)
             .build()
@@ -417,7 +428,7 @@ class MediaControllerViewModel @Inject constructor(
             } else {
                 workingQueue = newQueue
             }
-            _playerUiState.value = _playerUiState.value.copy(queue = newQueue)
+            _playerUiState.value = _playerUiState.value.copy(queue = newQueue.toList())
 
             val mediaItems = newQueue.mapIndexed { index, track ->
                 createMediaItem(id = index, track = track)
@@ -479,7 +490,7 @@ class MediaControllerViewModel @Inject constructor(
             } else {
                 workingQueue = newQueue
             }
-            _playerUiState.value = _playerUiState.value.copy(queue = newQueue)
+            _playerUiState.value = _playerUiState.value.copy(queue = newQueue.toList())
 
             val newMediaItems = tracks.mapIndexed { index, track ->
                 createMediaItem(id = firstNewIndex + index, track = track)
@@ -1117,11 +1128,29 @@ class MediaControllerViewModel @Inject constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (skipToNextDownloadedTrack(error)) return
             _playerUiState.value = _playerUiState.value.copy(
                 playbackState = PlaybackState.ERROR,
                 playbackDuration = "00:00",
                 isBuffering = false
             )
+        }
+
+        /** Without a connection, a track that isn't downloaded gives way to the next one that is. */
+        private fun skipToNextDownloadedTrack(error: PlaybackException): Boolean {
+            val offline = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            val controller = mediaController ?: return false
+            if (!offline) return false
+            val queue = activeQueue()
+            val current = controller.currentMediaItemIndex
+            if (queue.getOrNull(current)?.trackHash in downloadedTrackHashes) return false
+            val next = (current + 1..queue.lastIndex)
+                .firstOrNull { queue[it].trackHash in downloadedTrackHashes } ?: return false
+            controller.seekTo(next, 0L)
+            controller.prepare()
+            controller.play()
+            return true
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {

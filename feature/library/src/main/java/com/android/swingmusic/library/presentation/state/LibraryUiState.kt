@@ -11,4 +11,6 @@ internal data class LibraryUiState(
     /** True until the first counts arrive; later refreshes keep showing the old ones. */
     val isLoadingCounts: Boolean = true,
     val counts: LibraryCounts = LibraryCounts(),
+    val downloadedSongs: Int = 0,
+    val downloadedBytes: Long = 0L,
 )

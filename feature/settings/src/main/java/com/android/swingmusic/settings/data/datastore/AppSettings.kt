@@ -37,6 +37,9 @@ class AppSettings @Inject constructor(
         private val LYRICS_WORD_SWEEP = booleanPreferencesKey("lyrics_word_sweep")
         private val SEARCH_ON_BRAND_COLOURS = booleanPreferencesKey("search_on_brand_colours")
         private val REPEAT_MODE = stringPreferencesKey("repeat_mode")
+        private val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
+        private val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+        private val STREAM_CACHE_MB = intPreferencesKey("stream_cache_mb")
         private val LAST_SEEN_CHANGELOG_VERSION_CODE = intPreferencesKey("last_seen_changelog_version_code")
     }
 
@@ -95,6 +98,27 @@ class AppSettings @Inject constructor(
     val getLyricsWordSweep: Flow<Boolean> = context.dataStore.data.map {
         it[LYRICS_WORD_SWEEP] ?: true
     }
+
+    val getDownloadWifiOnly: Flow<Boolean> = context.dataStore.data.map {
+        it[DOWNLOAD_WIFI_ONLY] ?: false
+    }
+
+    suspend fun updateDownloadWifiOnly(value: Boolean) =
+        context.dataStore.edit { it[DOWNLOAD_WIFI_ONLY] = value }
+
+    val getDownloadQuality: Flow<String> = context.dataStore.data.map {
+        it[DOWNLOAD_QUALITY] ?: "original"
+    }
+
+    suspend fun updateDownloadQuality(value: String) =
+        context.dataStore.edit { it[DOWNLOAD_QUALITY] = value }
+
+    val getStreamCacheMb: Flow<Int> = context.dataStore.data.map {
+        it[STREAM_CACHE_MB] ?: 500
+    }
+
+    suspend fun updateStreamCacheMb(value: Int) =
+        context.dataStore.edit { it[STREAM_CACHE_MB] = value }
 
     suspend fun updateUseLyricsPlugin(value: Boolean) =
         context.dataStore.edit { it[USE_LYRICS_PLUGIN] = value }

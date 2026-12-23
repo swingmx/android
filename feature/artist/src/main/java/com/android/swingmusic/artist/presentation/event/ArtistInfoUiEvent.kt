@@ -15,4 +15,6 @@ interface ArtistInfoUiEvent {
         val trackHash: String,
         val isFavorite: Boolean
     ) : ArtistInfoUiEvent
+
+    data object OnDownloadClicked : ArtistInfoUiEvent
 }

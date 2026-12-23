@@ -22,6 +22,8 @@ internal data class ProfileUiState(
 
     val showLogOutDialog: Boolean = false,
     val isLoggingOut: Boolean = false,
+    val hasDownloads: Boolean = false,
+    val deleteDownloadsOnLogOut: Boolean = false,
 )
 
 internal val User.isAdmin: Boolean

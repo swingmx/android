@@ -29,17 +29,23 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.android.swingmusic.common.presentation.navigator.TabReselect
+import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.rounded.ArrowCircleDown
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -54,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,8 +69,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.swingmusic.common.presentation.navigator.CommonNavigator
@@ -75,6 +84,10 @@ import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.BottomSheetAction
 import com.android.swingmusic.core.domain.util.PlaybackState
 import com.android.swingmusic.core.domain.util.QueueSource
+import com.android.swingmusic.downloads.domain.DownloadState
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.downloads.presentation.toMenuOption
 import com.android.swingmusic.player.presentation.event.PlayerUiEvent
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
@@ -85,6 +98,8 @@ import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.DownloadIndicator
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TopSearchResultItem
 import com.android.swingmusic.uicomponent.presentation.component.TrackItem
@@ -112,6 +127,7 @@ private fun Search(
     artistsSearchResults: List<Artist>,
     onSearchParamChanged: (params: String) -> Unit,
     onRetrySearch: () -> Unit,
+    onViewDownloads: () -> Unit = {},
     onClickTopResultItem: (type: String, hash: String) -> Unit,
     onClickPlayTopResultItem: (type: String, hash: String) -> Unit,
     onClickTrackItem: (queue: List<Track>, index: Int) -> Unit,
@@ -121,6 +137,9 @@ private fun Search(
     onClickMoreVert: (track: Track) -> Unit,
     lazyColumnState: LazyListState = rememberLazyListState(),
     searchFieldFocus: FocusRequester = remember { FocusRequester() },
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
+    isOfflineResults: Boolean = false,
+    isCheckingServer: Boolean = false,
 ) {
     val clickInteractionSource = remember { MutableInteractionSource() }
 
@@ -244,7 +263,22 @@ private fun Search(
 
                             Spacer(modifier = Modifier.height(24.dp))
 
-                            Text(text = "No match found!")
+                            Text(
+                                text = if (isOfflineResults) {
+                                    "No matches in your downloads"
+                                } else {
+                                    "No match found!"
+                                }
+                            )
+
+                            if (isOfflineResults) {
+                                Spacer(modifier = Modifier.height(24.dp))
+                                OfflineResultsCard(
+                                    isChecking = isCheckingServer,
+                                    onRetry = onRetrySearch,
+                                    onViewDownloads = onViewDownloads
+                                )
+                            }
                         }
                     }
                 }
@@ -354,6 +388,7 @@ private fun Search(
                                     showMenuIcon = true,
                                     playbackState = playbackState,
                                     isCurrentTrack = track.trackHash == playingTrackHash,
+                                    download = downloadStatuses[track.trackHash].toIndicator(),
                                     onClickTrackItem = {
                                         onClickTrackItem(
                                             topSearchTracks,
@@ -514,6 +549,16 @@ private fun Search(
                             }
                         }
 
+                        if (isOfflineResults) {
+                            item {
+                                OfflineResultsCard(
+                                    isChecking = isCheckingServer,
+                                    onRetry = onRetrySearch,
+                                    onViewDownloads = onViewDownloads
+                                )
+                            }
+                        }
+
                         item {
                             Spacer(modifier = Modifier.height(250.dp))
                         }
@@ -532,8 +577,11 @@ fun SearchScreen(
     mediaControllerViewModel: MediaControllerViewModel,
     navigator: CommonNavigator,
     tabReselect: TabReselect,
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val baseUrl by mediaControllerViewModel.baseUrl.collectAsState()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val listState = rememberLazyListState()
     val searchFieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -627,7 +675,11 @@ fun SearchScreen(
                         clickedTrack = track,
                         baseUrl = baseUrl ?: "",
                         currentArtisthash = null,
-                        bottomSheetItems = trackMenuItems(track),
+                        bottomSheetItems = trackMenuItems(
+                            track,
+                            download = downloadStatuses[track.trackHash].toMenuOption(),
+                            upgradeTo = downloadStatuses[track.trackHash]?.upgradeTo
+                        ),
                         onHideBottomSheet = {
                             showTrackBottomSheet = it
                         },
@@ -637,6 +689,17 @@ fun SearchScreen(
                                 return@CustomTrackBottomSheet
                             }
                             when (sheetAction) {
+                                is BottomSheetAction.Download ->
+                                    startDownload { trackDownloadsViewModel.download(sheetTrack) }
+
+                                is BottomSheetAction.RemoveDownload ->
+                                    trackDownloadsViewModel.remove(sheetTrack.trackHash)
+
+                                is BottomSheetAction.UpgradeDownload -> {
+                                    trackDownloadsViewModel.upgradeQuality(sheetTrack.trackHash)
+                                    scope.launch { snackbarHostState.showSnackbar(UPGRADE_DOWNLOAD_MESSAGE) }
+                                }
+
                                 is BottomSheetAction.GotoAlbum -> {
                                     navigator.gotoAlbumWithInfo(sheetTrack.albumHash)
                                 }
@@ -699,8 +762,11 @@ fun SearchScreen(
             }
 
             Search(
+                downloadStatuses = downloadStatuses,
                 lazyColumnState = listState,
                 searchFieldFocus = searchFieldFocus,
+                isOfflineResults = searchUiState.isOfflineResults,
+                isCheckingServer = searchUiState.isCheckingServer,
                 isLoading = searchUiState.isLoadingTopResult,
                 isError = searchUiState.isError,
                 hasSearched = searchUiState.hasSearched,
@@ -725,6 +791,7 @@ fun SearchScreen(
                         SearchUiEvent.OnRetrySearchTopResults
                     )
                 },
+                onViewDownloads = { navigator.gotoDownloads() },
                 onClickPlayTopResultItem = { type, hash ->
                     when (type) {
                         "artist" -> {
@@ -744,7 +811,16 @@ fun SearchScreen(
                     when (type) {
                         "artist" -> navigator.gotoArtistInfo(hash)
                         "album" -> navigator.gotoAlbumWithInfo(hash)
-                        "track" -> {
+                        "track" -> if (searchUiState.isOfflineResults) {
+                            mediaControllerViewModel.onQueueEvent(
+                                QueueEvent.RecreateQueue(
+                                    source = QueueSource.SEARCH,
+                                    clickedTrackIndex = tracks.indexOfFirst { it.trackHash == hash }
+                                        .coerceAtLeast(0),
+                                    queue = tracks
+                                )
+                            )
+                        } else {
                             val trackArtists = topResultItem?.artists?.map {
                                 TrackArtist(
                                     name = it.name,
@@ -806,4 +882,87 @@ fun SearchScreen(
             )
         }
     }
+}
+
+@Composable
+internal fun OfflineResultsCard(
+    isChecking: Boolean,
+    onRetry: () -> Unit,
+    onViewDownloads: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 16.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.CloudOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1F)) {
+                Text(
+                    text = "Results from your downloads",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "The server couldn't be reached",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(onClick = onViewDownloads, modifier = Modifier.weight(1F)) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowCircleDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("View downloads")
+            }
+            OutlinedButton(
+                onClick = onRetry,
+                enabled = !isChecking,
+                modifier = Modifier.weight(1F)
+            ) {
+                if (isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Retry")
+            }
+        }
+    }
+}
+
+internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
+    null, DownloadState.NOT_DOWNLOADED -> DownloadIndicator.NotDownloaded
+    DownloadState.COMPLETED -> DownloadIndicator.Downloaded
+    DownloadState.FAILED -> DownloadIndicator.Failed
+    DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)
+    DownloadState.PAUSED -> DownloadIndicator.Partial(progress ?: 0f)
 }

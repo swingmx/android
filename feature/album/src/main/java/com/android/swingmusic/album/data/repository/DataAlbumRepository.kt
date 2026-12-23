@@ -83,7 +83,12 @@ class DataAlbumRepository @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emit(Resource.Error(message = "Error loading album details"))
+                val notFound = e is HttpException && e.code() == 404
+                emit(
+                    Resource.Error(
+                        message = if (notFound) AlbumRepository.ALBUM_NOT_FOUND else "Error loading album details"
+                    )
+                )
             }
         }
     }

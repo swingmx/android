@@ -42,6 +42,7 @@ dependencies {
     // Local Modules
     implementation(project(":auth"))
     implementation(project(":core"))
+    implementation(project(":downloads"))
     implementation(project(":network"))
     implementation(project(":uicomponent"))
     implementation(project(":feature:playlist"))
@@ -88,6 +89,9 @@ dependencies {
     implementation(libs.compose.destinations.core)
     ksp(libs.compose.destinations.ksp)
 
+    // Tests
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 kotlin {

@@ -10,9 +10,11 @@ import com.android.swingmusic.auth.domain.repository.AuthRepository
 import com.android.swingmusic.core.data.mapper.Map.toAllArtists
 import com.android.swingmusic.core.data.mapper.Map.toArtist
 import com.android.swingmusic.core.data.mapper.Map.toArtistInfo
+import com.android.swingmusic.core.data.mapper.Map.toTrack
 import com.android.swingmusic.core.data.util.Resource
 import com.android.swingmusic.core.domain.model.Artist
 import com.android.swingmusic.core.domain.model.ArtistInfo
+import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.network.data.api.service.NetworkApiService
 import com.android.swingmusic.network.data.dto.ToggleFavoriteRequest
 import kotlinx.coroutines.flow.Flow
@@ -111,6 +113,22 @@ class DataArtistRepository @Inject constructor(
             } catch (e: Exception) {
                 emit(Resource.Error(message = "Error loading similar artists"))
             }
+        }
+    }
+
+    override suspend fun getArtistTracks(artistHash: String): Resource<List<Track>> {
+        return try {
+            val baseUrl = BaseUrlHolder.baseUrl ?: authRepository.getBaseUrl()
+            Resource.Success(
+                networkApiService.getArtistTracks(
+                    url = "${baseUrl}artist/$artistHash/tracks",
+                    bearerToken = authRepository.requireBearerToken()
+                ).map { it.toTrack() }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Resource.Error(message = "Couldn't load this artist's tracks")
         }
     }
 

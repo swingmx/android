@@ -16,6 +16,8 @@ import com.android.swingmusic.common.presentation.navigator.TabReselect
 import kotlinx.coroutines.flow.filter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Download
+import com.android.swingmusic.library.presentation.state.downloadsSummary
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,6 +80,7 @@ private fun Library(
             LibraryUiEffect.NavigateToAlbums -> navigator.gotoAllAlbums()
             LibraryUiEffect.NavigateToArtists -> navigator.gotoAllArtists()
             LibraryUiEffect.NavigateToFolders -> navigator.gotoFolders()
+            LibraryUiEffect.NavigateToDownloads -> navigator.gotoDownloads()
         }
     }
 
@@ -137,6 +140,14 @@ private fun LibraryScreenContent(
                         title = "Folders",
                         subtitle = "Browse by folder",
                         onClick = { onEvent(LibraryUiEvent.OnFoldersClicked) }
+                    )
+                    LibraryGroupDivider()
+                    LibraryRow(
+                        icon = rememberVectorPainter(Icons.Rounded.Download),
+                        title = "Downloads",
+                        subtitle = if (uiState.downloadedSongs == 0) "Nothing downloaded"
+                        else downloadsSummary(uiState.downloadedSongs, uiState.downloadedBytes),
+                        onClick = { onEvent(LibraryUiEvent.OnDownloadsClicked) }
                     )
                 }
             }

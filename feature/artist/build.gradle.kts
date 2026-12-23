@@ -43,6 +43,7 @@ dependencies {
     // Local Modules
     implementation(project(":auth"))
     implementation(project(":core"))
+    implementation(project(":downloads"))
     implementation(project(":network"))
     implementation(project(":uicomponent"))
     implementation(project(":feature:player"))
@@ -91,6 +92,13 @@ dependencies {
 
     // Coil Image Loader
     implementation(libs.coil.compose)
+
+    // Gson
+    implementation(libs.gson)
+
+    // Tests
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 kotlin {

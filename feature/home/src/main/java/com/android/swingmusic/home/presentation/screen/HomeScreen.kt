@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.android.swingmusic.common.presentation.navigator.TabReselect
+import com.android.swingmusic.home.presentation.state.downloadGroupId
+import com.android.swingmusic.uicomponent.presentation.component.StopDownloadDialog
 import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -73,6 +76,9 @@ import com.android.swingmusic.core.domain.model.Playlist
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.model.TrackArtist
 import com.android.swingmusic.core.domain.util.PlaybackState
+import com.android.swingmusic.downloads.domain.DownloadGroupStatus
+import com.android.swingmusic.downloads.domain.GroupDownloadPrompt
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
 import com.android.swingmusic.home.presentation.component.HomeCard
 import com.android.swingmusic.home.presentation.component.HomeCardWidth
 import com.android.swingmusic.home.presentation.event.HomeUiEffect
@@ -82,9 +88,14 @@ import com.android.swingmusic.home.presentation.state.key
 import com.android.swingmusic.home.presentation.viewmodel.HomeViewModel
 import com.android.swingmusic.player.presentation.event.QueueEvent
 import com.android.swingmusic.player.presentation.viewmodel.MediaControllerViewModel
+import com.android.swingmusic.uicomponent.presentation.component.LargeDownloadDialog
 import com.android.swingmusic.uicomponent.presentation.component.LargeTitle
 import com.android.swingmusic.uicomponent.presentation.component.LargeTitleTopBar
+import com.android.swingmusic.uicomponent.presentation.component.MobileDataDownloadDialog
+import com.android.swingmusic.uicomponent.presentation.component.NotEnoughStorageDialog
+import com.android.swingmusic.uicomponent.presentation.component.RemoveDownloadDialog
 import com.android.swingmusic.uicomponent.presentation.component.largeTitleTopBarHeight
+import com.android.swingmusic.uicomponent.presentation.component.rememberDownloadStarter
 import com.android.swingmusic.uicomponent.presentation.component.rememberLargeTitleState
 import com.android.swingmusic.uicomponent.presentation.theme.SwingMusicTheme
 import com.android.swingmusic.uicomponent.presentation.util.ObserverAsEvent
@@ -99,8 +110,11 @@ internal fun HomeScreen(
     tabReselect: TabReselect,
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val downloadPrompt by trackDownloadsViewModel.groupDownloadPrompt.collectAsState()
+    val startDownload = rememberDownloadStarter()
     val listState = rememberLazyListState()
     LaunchedEffect(tabReselect) {
         tabReselect.events.filter { it == TabReselect.Tab.HOME }.collect { listState.animateScrollToItem(0) }
@@ -136,7 +150,37 @@ internal fun HomeScreen(
             }
 
             HomeUiEffect.NavigateToProfile -> navigator.gotoProfile()
+            HomeUiEffect.NavigateToDownloads -> navigator.gotoDownloads()
+            is HomeUiEffect.DownloadTracks -> startDownload {
+                trackDownloadsViewModel.requestGroupDownload(effect.tracks, effect.group)
+            }
+
+            is HomeUiEffect.RemoveDownload -> trackDownloadsViewModel.removeGroup(effect.groupId)
+            is HomeUiEffect.StopDownload -> trackDownloadsViewModel.stopGroup(effect.groupId)
+            is HomeUiEffect.ResumeDownload -> startDownload { trackDownloadsViewModel.resumeGroup(effect.groupId) }
         }
+    }
+
+    when (val prompt = downloadPrompt) {
+        is GroupDownloadPrompt.LargeDownload -> LargeDownloadDialog(
+            trackCount = prompt.trackCount,
+            estimatedBytes = prompt.estimatedBytes,
+            onConfirm = trackDownloadsViewModel::confirmGroupDownloadPrompt,
+            onDismiss = trackDownloadsViewModel::dismissGroupDownloadPrompt
+        )
+
+        GroupDownloadPrompt.MobileData -> MobileDataDownloadDialog(
+            onConfirm = trackDownloadsViewModel::confirmGroupDownloadPrompt,
+            onDismiss = trackDownloadsViewModel::dismissGroupDownloadPrompt
+        )
+
+        is GroupDownloadPrompt.NotEnoughStorage -> NotEnoughStorageDialog(
+            estimatedBytes = prompt.estimatedBytes,
+            freeBytes = prompt.freeBytes,
+            onDismiss = trackDownloadsViewModel::dismissGroupDownloadPrompt
+        )
+
+        null -> Unit
     }
 
     HomeScreenContent(
@@ -165,6 +209,27 @@ private fun HomeScreenContent(
     val titleState = rememberLargeTitleState(listState)
     val topBarHeight = largeTitleTopBarHeight()
     val refreshState = rememberPullToRefreshState()
+
+    uiState.mixPendingStop?.let { mix ->
+        if (uiState.mixDownloadStatus(mix) is DownloadGroupStatus.InProgress) {
+            val (completedCount, totalCount) = uiState.mixDownloadCounts[mix.downloadGroupId] ?: (0 to 0)
+            StopDownloadDialog(
+                name = mix.title,
+                completedCount = completedCount,
+                totalCount = totalCount,
+                onConfirm = { onEvent(HomeUiEvent.OnStopMixDownloadConfirmed) },
+                onDismiss = { onEvent(HomeUiEvent.OnStopMixDownloadDismissed) }
+            )
+        }
+    }
+
+    uiState.mixPendingRemoval?.let { mix ->
+        RemoveDownloadDialog(
+            name = mix.title,
+            onConfirm = { onEvent(HomeUiEvent.OnRemoveMixDownloadConfirmed) },
+            onDismiss = { onEvent(HomeUiEvent.OnRemoveMixDownloadDismissed) }
+        )
+    }
 
     Scaffold(
         modifier = modifier,
@@ -209,7 +274,9 @@ private fun HomeScreenContent(
                         nowPlayingTrackHash = nowPlayingTrackHash,
                         playbackState = playbackState,
                         onItemClick = { onEvent(HomeUiEvent.OnItemClicked(it)) },
-                        onPlayTrack = { onEvent(HomeUiEvent.OnPlayTrackClicked(it)) }
+                        onPlayTrack = { onEvent(HomeUiEvent.OnPlayTrackClicked(it)) },
+                        mixDownloadStatus = uiState::mixDownloadStatus,
+                        onMixDownloadClick = { onEvent(HomeUiEvent.OnMixDownloadClicked(it)) }
                     )
 
                     uiState.errorLoadingSections != null -> item {
@@ -218,7 +285,9 @@ private fun HomeScreenContent(
                             title = "Couldn't load your home",
                             message = uiState.errorLoadingSections,
                             actionLabel = "Retry",
-                            onAction = { onEvent(HomeUiEvent.OnRetry) }
+                            onAction = { onEvent(HomeUiEvent.OnRetry) },
+                            secondActionLabel = "Open Downloads".takeIf { uiState.hasDownloads },
+                            onSecondAction = { onEvent(HomeUiEvent.OnOpenDownloadsClicked) }
                         )
                     }
 
@@ -253,6 +322,8 @@ private fun LazyListScope.homeSections(
     playbackState: PlaybackState,
     onItemClick: (HomeItem) -> Unit,
     onPlayTrack: (Track) -> Unit,
+    mixDownloadStatus: (Mix) -> DownloadGroupStatus,
+    onMixDownloadClick: (Mix) -> Unit,
 ) {
     items(sections) { section ->
         Column(modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)) {
@@ -288,7 +359,10 @@ private fun LazyListScope.homeSections(
                         nowPlayingState = playbackState.takeIf {
                             item is HomeItem.TrackItem &&
                                     item.track.trackHash == nowPlayingTrackHash
-                        }
+                        },
+                        mixDownload = (item as? HomeItem.MixItem)?.let { mixDownloadStatus(it.mix) }
+                            ?: DownloadGroupStatus.NotDownloaded,
+                        onMixDownloadClick = { (item as? HomeItem.MixItem)?.let { onMixDownloadClick(it.mix) } }
                     )
                 }
             }
@@ -348,6 +422,8 @@ private fun HomeMessage(
     message: String,
     actionLabel: String,
     onAction: () -> Unit,
+    secondActionLabel: String? = null,
+    onSecondAction: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -388,6 +464,16 @@ private fun HomeMessage(
             )
         ) {
             Text(text = actionLabel, fontWeight = FontWeight.SemiBold)
+        }
+        if (secondActionLabel != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(onClick = onSecondAction) {
+                Text(
+                    text = secondActionLabel,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }
@@ -511,7 +597,8 @@ private fun HomeScreenErrorPreview() {
     HomeScreenContentPreview(
         HomeUiState(
             isLoadingSections = false,
-            errorLoadingSections = "Check your connection to the server and try again."
+            errorLoadingSections = "Check your connection to the server and try again.",
+            hasDownloads = true
         )
     )
 }

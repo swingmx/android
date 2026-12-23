@@ -36,6 +36,18 @@ interface AppSettingsRepository {
     suspend fun setLyricsOverrideUnsynced(enabled: Boolean)
     suspend fun setLyricsWordSweep(enabled: Boolean)
 
+    /** Downloads wait for Wi-Fi (an unmetered network) instead of using mobile data. */
+    val downloadWifiOnly: Flow<Boolean>
+    suspend fun setDownloadWifiOnly(enabled: Boolean)
+
+    /** "original", or the MP3 bitrate in kbps ("320", "192", "128") new downloads are transcoded to. */
+    val downloadQuality: Flow<String>
+    suspend fun setDownloadQuality(quality: String)
+
+    /** Most space, in MB, that streamed songs may keep for replays; 0 keeps none. Read when the app starts. */
+    val streamCacheMb: Flow<Int>
+    suspend fun setStreamCacheMb(megabytes: Int)
+
     val repeatMode: Flow<RepeatMode>
     suspend fun setRepeatMode(mode: RepeatMode)
     suspend fun setSearchOnBrandColours(enabled: Boolean)

@@ -33,6 +33,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.swingmusic.common.presentation.navigator.CommonNavigator
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.PlaybackState
+import com.android.swingmusic.downloads.domain.DownloadGroup
+import com.android.swingmusic.downloads.domain.DownloadGroupKind
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
+import com.android.swingmusic.library.presentation.component.GroupDownloadControl
+import com.android.swingmusic.library.presentation.component.toIndicator
 import com.android.swingmusic.library.presentation.component.LibraryMessage
 import com.android.swingmusic.library.presentation.component.LibrarySnackbarHost
 import com.android.swingmusic.library.presentation.component.LibraryTopBar
@@ -62,8 +68,18 @@ private fun FavouriteTracks(
     navigator: CommonNavigator,
     mediaControllerViewModel: MediaControllerViewModel,
     viewModel: FavouriteTracksViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsStateWithLifecycle()
+    val downloadGroup = remember(uiState.tracks.firstOrNull()?.image) {
+        DownloadGroup(
+            id = DownloadGroup.FAVOURITES_ID,
+            kind = DownloadGroupKind.FAVOURITES,
+            name = "Favourites",
+            image = uiState.tracks.firstOrNull()?.image.orEmpty()
+        )
+    }
     val playerUiState by mediaControllerViewModel.playerUiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -81,6 +97,9 @@ private fun FavouriteTracks(
             is FavouriteTracksUiEffect.PlayTracks ->
                 playFavourites(mediaControllerViewModel, effect.tracks, effect.startIndex, effect.shuffle)
 
+            is FavouriteTracksUiEffect.DownloadTracks ->
+                trackDownloadsViewModel.requestGroupDownload(effect.tracks, downloadGroup)
+
             is FavouriteTracksUiEffect.ShowSnackbar -> if (effect.undoable) {
                 showMessage(effect.message, "Undo") { viewModel.onEvent(FavouriteTracksUiEvent.OnUndoUnfavourite) }
             } else {
@@ -95,6 +114,17 @@ private fun FavouriteTracks(
         playbackState = playerUiState.playbackState,
         onEvent = viewModel::onEvent,
         snackbarHostState = snackbarHostState,
+        downloadStatuses = downloadStatuses,
+        downloadButton = {
+            if (uiState.tracks.isNotEmpty()) {
+                GroupDownloadControl(
+                    group = downloadGroup,
+                    onDownload = { viewModel.onEvent(FavouriteTracksUiEvent.OnDownloadClicked) },
+                    preparing = uiState.isPreparingDownload,
+                    viewModel = trackDownloadsViewModel
+                )
+            }
+        },
         trackMenu = { track, onDismiss ->
             TrackMenu(
                 track = track,
@@ -126,6 +156,8 @@ private fun FavouriteTracksScreenContent(
     onEvent: (FavouriteTracksUiEvent) -> Unit,
     snackbarHostState: SnackbarHostState,
     trackMenu: @Composable (track: Track, onDismiss: () -> Unit) -> Unit,
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
+    downloadButton: @Composable () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     var menuTrack by remember { mutableStateOf<Track?>(null) }
@@ -145,7 +177,11 @@ private fun FavouriteTracksScreenContent(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { LibrarySnackbarHost(snackbarHostState) },
         topBar = {
-            LibraryTopBar(title = "Favourite Tracks", onBack = { onEvent(FavouriteTracksUiEvent.OnBackClicked) })
+            LibraryTopBar(
+                title = "Favourite Tracks",
+                onBack = { onEvent(FavouriteTracksUiEvent.OnBackClicked) },
+                actions = { downloadButton() }
+            )
         }
     ) { paddingValues ->
         when {
@@ -176,6 +212,12 @@ private fun FavouriteTracksScreenContent(
                 contentPadding = PaddingValues(bottom = 200.dp)
             ) {
                 item(key = "header") {
+                    if (uiState.isOfflineCopy) {
+                        OfflineCopyHint(
+                            onRetry = { onEvent(FavouriteTracksUiEvent.OnRetry) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
                     uiState.total?.let {
                         Text(
                             text = if (it == 1) "1 track" else "$it tracks",
@@ -197,6 +239,7 @@ private fun FavouriteTracksScreenContent(
                         isCurrentTrack = track.trackHash == nowPlayingTrackHash,
                         playbackState = playbackState,
                         baseUrl = uiState.baseUrl,
+                        download = downloadStatuses[track.trackHash].toIndicator(),
                         onClickTrackItem = { onEvent(FavouriteTracksUiEvent.OnTrackClicked(index)) },
                         onClickMoreVert = { menuTrack = it }
                     )

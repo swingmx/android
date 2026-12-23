@@ -1,5 +1,8 @@
 package com.android.swingmusic.library.presentation.screen
 
+import com.android.swingmusic.library.presentation.component.toIndicator
+import com.android.swingmusic.downloads.domain.DownloadStatus
+import com.android.swingmusic.downloads.presentation.TrackDownloadsViewModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,8 +91,10 @@ private fun Favourites(
     mediaControllerViewModel: MediaControllerViewModel,
     tabReselect: TabReselect,
     viewModel: FavouritesViewModel = hiltViewModel(),
+    trackDownloadsViewModel: TrackDownloadsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val downloadStatuses by trackDownloadsViewModel.statuses.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     LaunchedEffect(tabReselect) {
         tabReselect.events.filter { it == TabReselect.Tab.FAVOURITES }.collect { listState.animateScrollToItem(0) }
@@ -135,6 +140,7 @@ private fun Favourites(
         playbackState = playerUiState.playbackState,
         onEvent = viewModel::onEvent,
         snackbarHostState = snackbarHostState,
+        downloadStatuses = downloadStatuses,
         trackMenu = { track, onDismiss ->
             TrackMenu(
                 track = track,
@@ -190,6 +196,7 @@ private fun FavouritesScreenContent(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     trackMenu: @Composable (track: Track, onDismiss: () -> Unit) -> Unit = { _, _ -> },
     listState: LazyListState = rememberLazyListState(),
+    downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
 ) {
     val titleState = rememberLargeTitleState(listState)
     var menuTrack by remember { mutableStateOf<Track?>(null) }
@@ -285,6 +292,7 @@ private fun FavouritesScreenContent(
                                 isCurrentTrack = track.trackHash == nowPlayingTrackHash,
                                 playbackState = playbackState,
                                 baseUrl = uiState.baseUrl,
+                                download = downloadStatuses[track.trackHash].toIndicator(),
                                 onClickTrackItem = { onEvent(FavouritesUiEvent.OnTrackClicked(index)) },
                                 onClickMoreVert = { menuTrack = it }
                             )

@@ -43,6 +43,7 @@ dependencies {
     // Local Modules
     implementation(project(":auth"))
     implementation(project(":core"))
+    implementation(project(":downloads"))
     implementation(project(":network"))
     implementation(project(":uicomponent"))
     implementation(project(":feature:playlist"))
@@ -92,6 +93,10 @@ dependencies {
 
     // Coil Image Loader
     implementation(libs.coil.compose)
+
+    // Testing
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 kotlin {

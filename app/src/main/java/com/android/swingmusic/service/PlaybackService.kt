@@ -16,8 +16,8 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.android.swingmusic.R
-import com.android.swingmusic.auth.data.tokenholder.AuthTokenHolder
 import com.android.swingmusic.auth.domain.repository.AuthRepository
+import com.android.swingmusic.downloads.data.PlaybackDataSourceFactory
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +31,9 @@ import javax.inject.Inject
 class PlaybackService : MediaSessionService() {
     @Inject
     lateinit var authRepository: AuthRepository
+
+    @Inject
+    lateinit var playbackDataSourceFactory: PlaybackDataSourceFactory
     private var mediaSession: MediaSession? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -56,11 +59,7 @@ class PlaybackService : MediaSessionService() {
                 ).setBackBuffer(30_000, false)
             }
 
-            val dataSourceFactory = CustomDataSourceFactory(this@PlaybackService) {
-                // Read per request so refreshed or new-session tokens are used.
-                AuthTokenHolder.accessToken
-            }
-            val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+            val mediaSource = ProgressiveMediaSource.Factory(playbackDataSourceFactory)
 
             val player = ExoPlayer.Builder(this@PlaybackService)
                 .setMediaSourceFactory(mediaSource)

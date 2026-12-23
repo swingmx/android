@@ -1,5 +1,6 @@
 package com.android.swingmusic.presentation.navigator
 
+import com.android.swingmusic.library.presentation.screen.destinations.DownloadsScreenDestination
 import com.android.swingmusic.library.presentation.screen.destinations.FavouriteCardsScreenDestination
 import com.android.swingmusic.library.presentation.screen.destinations.FavouriteTracksScreenDestination
 import com.android.swingmusic.library.presentation.screen.destinations.PlaylistScreenDestination
@@ -61,6 +62,7 @@ object NavGraphs {
                     PlaylistScreenDestination,
                     FavouriteTracksScreenDestination,
                     FavouriteCardsScreenDestination,
+                    DownloadsScreenDestination,
                     AlbumWithInfoScreenDestination,
                     ViewAllScreenOnArtistDestination,
                     ArtistInfoScreenDestination,
