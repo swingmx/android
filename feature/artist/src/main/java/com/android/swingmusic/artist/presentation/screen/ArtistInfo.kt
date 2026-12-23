@@ -125,6 +125,9 @@ import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.AlbumItem
 import com.android.swingmusic.uicomponent.presentation.component.ArtistItem
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.ItemOption
+import com.android.swingmusic.uicomponent.presentation.component.groupDownloadOptions
+import com.android.swingmusic.downloads.presentation.groupHasPending
 import com.android.swingmusic.uicomponent.presentation.component.ListeningStatsSection
 import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
@@ -167,6 +170,7 @@ private fun ArtistInfo(
     onGotoArtist: (hash: String) -> Unit,
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
     downloadButton: @Composable () -> Unit = {},
+    downloadOptions: @Composable () -> List<ItemOption> = { emptyList() },
 ) {
     val clickInteractionSource = remember { MutableInteractionSource() }
     val sheetState = rememberModalBottomSheetState()
@@ -186,6 +190,8 @@ private fun ArtistInfo(
         }
     }
 
+    val extraOptions = downloadOptions()
+
     Scaffold {
         if (showOptionsSheet) {
             ItemOptionsSheet(
@@ -201,7 +207,8 @@ private fun ArtistInfo(
                 onAddToPlaylist = { showAddToPlaylistSheet = true },
                 onAddToCollection = { showAddToCollectionSheet = true },
                 brandColours = searchOnBrandColours,
-                onToggleBrandColours = onToggleSearchOnBrandColours
+                onToggleBrandColours = onToggleSearchOnBrandColours,
+                extraOptions = extraOptions
             )
         }
 
@@ -1261,6 +1268,21 @@ fun ArtistInfoScreen(
                                 )
                             },
                             downloadStatuses = downloadStatuses,
+                            downloadOptions = {
+                                val groupId = DownloadGroup.artistId(res.data!!.artist.artistHash)
+                                val groups by trackDownloadsViewModel.groups.collectAsState()
+                                if (artistInfoState.value.isPreparingDownload) emptyList() else groupDownloadOptions(
+                                    state = groupDownloadStatus(groupId, groups, downloadStatuses).toIndicator(),
+                                    name = res.data!!.artist.name,
+                                    hasPending = groupHasPending(groupId, groups, downloadStatuses),
+                                    onDownload = {
+                                        artistInfoViewModel.onArtistInfoUiEvent(ArtistInfoUiEvent.OnDownloadClicked)
+                                    },
+                                    onPause = { trackDownloadsViewModel.stopGroup(groupId) },
+                                    onCancelPending = { trackDownloadsViewModel.cancelPending(groupId) },
+                                    onRemove = { trackDownloadsViewModel.removeGroup(groupId) }
+                                )
+                            },
                             downloadButton = {
                                 ArtistDownloadButton(
                                     groupId = DownloadGroup.artistId(res.data!!.artist.artistHash),
@@ -1838,7 +1860,7 @@ private fun Int.artistAlbumsCountHelperText(): String {
 }
 
 internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
-    null -> DownloadIndicator.NotDownloaded
+    null, DownloadState.NOT_DOWNLOADED -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
     DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)

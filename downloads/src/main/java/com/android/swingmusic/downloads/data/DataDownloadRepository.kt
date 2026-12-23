@@ -3,6 +3,7 @@ package com.android.swingmusic.downloads.data
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
@@ -125,10 +126,13 @@ class DataDownloadRepository @Inject constructor(
             rememberSettledProgress(download)
             stateWrites.trySend {
                 val row = dao.getTrack(parts.ownerId, parts.trackHash) ?: return@trySend
+                // A late report about a download that has since been discarded.
+                if (row.state == DownloadState.NOT_DOWNLOADED.name) return@trySend
                 if (row.quality != parts.quality) {
                     finishUpgrade(row, parts.quality, state, bytes)
                     return@trySend
                 }
+                if (row.state == state.name && row.bytes == bytes && state != DownloadState.COMPLETED) return@trySend
                 dao.updateState(
                     ownerId = parts.ownerId,
                     trackHash = parts.trackHash,
@@ -301,32 +305,48 @@ class DataDownloadRepository @Inject constructor(
             rows.filter { it.state == DownloadState.COMPLETED.name }.sumOf { it.bytes }
         }
 
-    override suspend fun download(tracks: List<Track>, group: DownloadGroup?) {
+    override suspend fun download(tracks: List<Track>, group: DownloadGroup?) = enroll(tracks, group, start = true)
+
+    /**
+     * Records [tracks] (as members of [group], when given) and, with [start], downloads the ones
+     * that aren't there yet. Without it, tracks new to the device are only listed as not downloaded.
+     */
+    private suspend fun enroll(tracks: List<Track>, group: DownloadGroup?, start: Boolean) {
         val owner = ownerProvider.current() ?: return
         val now = System.currentTimeMillis()
         val existing = dao.getTracks(owner.id).associateBy { it.trackHash }
         val wanted = tracks.distinctBy { it.trackHash }
-        val toStart = wanted.filter { DownloadBookkeeping.needsStart(existing[it.trackHash]?.downloadState()) }
+        val toStart = if (!start) emptyList() else {
+            wanted.filter { DownloadBookkeeping.needsStart(existing[it.trackHash]?.downloadState()) }
+        }
         val starting = toStart.mapTo(HashSet()) { it.trackHash }
-        val toResume = wanted.mapNotNull { existing[it.trackHash] }.filter { it.state == DownloadState.PAUSED.name }
+        val toResume = if (!start) emptyList() else {
+            wanted.mapNotNull { existing[it.trackHash] }.filter { it.state == DownloadState.PAUSED.name }
+        }
         val wantedQuality = appSettingsRepository.downloadQuality.first()
         val qualities = toStart.associate {
             it.trackHash to DownloadBookkeeping.effectiveQuality(wantedQuality, canTranscode.value, it.bitrate)
         }
 
         dao.upsertTracks(wanted.mapIndexed { index, track ->
-            val old = existing[track.trackHash]
+            val old = existing[track.trackHash]?.takeIf { track.trackHash !in starting }
             track.toDownloadEntity(
                 ownerId = owner.id,
-                state = if (track.trackHash in starting) DownloadState.QUEUED.name else old!!.state,
-                bytes = if (track.trackHash in starting) 0 else old!!.bytes,
-                quality = qualities[track.trackHash] ?: old?.quality ?: DownloadBookkeeping.QUALITY_ORIGINAL,
-                failure = if (track.trackHash in starting) null else old!!.failure,
-                pinned = (old?.pinned ?: false) || group == null,
-                addedAt = old?.addedAt ?: (now + index),
-                completedAt = if (track.trackHash in starting) null else old!!.completedAt
+                state = when {
+                    track.trackHash in starting -> DownloadState.QUEUED.name
+                    old != null -> old.state
+                    else -> DownloadState.NOT_DOWNLOADED.name
+                },
+                bytes = old?.bytes ?: 0,
+                quality = qualities[track.trackHash] ?: existing[track.trackHash]?.quality
+                    ?: DownloadBookkeeping.QUALITY_ORIGINAL,
+                failure = old?.failure,
+                pinned = (existing[track.trackHash]?.pinned ?: false) || (group == null && start),
+                addedAt = existing[track.trackHash]?.addedAt ?: (now + index),
+                completedAt = old?.completedAt
             )
         })
+        if (toResume.isNotEmpty()) setStates(owner, toResume.map { it.trackHash }, DownloadState.QUEUED)
 
         if (group != null) {
             val oldGroup = dao.getGroups(owner.id).firstOrNull { it.groupId == group.id }
@@ -370,8 +390,52 @@ class DataDownloadRepository @Inject constructor(
 
     override suspend fun remove(trackHash: String) {
         val owner = ownerProvider.current() ?: return
-        deleteTracks(owner, listOf(trackHash))
+        discard(owner, listOf(trackHash))
     }
+
+    override suspend fun cancelPending(groupId: String?) {
+        val owner = ownerProvider.current() ?: return
+        val refs = dao.getGroupTracks(owner.id)
+        val members = groupId?.let { id -> refs.filter { it.groupId == id }.mapTo(HashSet()) { it.trackHash } }
+        val rows = dao.getTracks(owner.id)
+        discard(
+            owner,
+            rows.filter { (members == null || it.trackHash in members) && DownloadBookkeeping.isPending(it.downloadState()) }
+                .map { it.trackHash }
+        )
+        // A group with nothing on the device and nothing on its way has no reason to stay listed.
+        val completed = rows.filter { it.state == DownloadState.COMPLETED.name }.mapTo(HashSet()) { it.trackHash }
+        refs.groupBy({ it.groupId }, { it.trackHash })
+            .filter { (id, hashes) -> (groupId == null || id == groupId) && hashes.none { it in completed } }
+            .keys.forEach { removeGroup(it) }
+        if (groupId == null) dismissPausedNotification()
+    }
+
+    /**
+     * Throws away the downloads of [trackHashes] with whatever had arrived. Tracks a group
+     * contains stay listed as not downloaded; the rest are forgotten.
+     */
+    private suspend fun discard(owner: DownloadOwner, trackHashes: List<String>) {
+        if (trackHashes.isEmpty()) return
+        val grouped = dao.getGroupTracks(owner.id).mapTo(HashSet()) { it.trackHash }
+        val (kept, loose) = trackHashes.distinct().partition { it in grouped }
+        if (kept.isNotEmpty()) {
+            val rows = dao.getTracks(owner.id).filter { it.trackHash in kept }
+            kept.chunked(BATCH).forEach { dao.resetTracks(owner.id, it, DownloadState.NOT_DOWNLOADED.name) }
+            offlineLyrics.remove(owner.id, kept)
+            onManager { downloadManager -> rows.forEach { row -> row.downloadIds().forEach(downloadManager::removeDownload) } }
+        }
+        deleteTracks(owner, loose)
+    }
+
+    private suspend fun setStates(owner: DownloadOwner, trackHashes: List<String>, state: DownloadState) {
+        trackHashes.chunked(BATCH).forEach { dao.setStates(owner.id, it, state.name) }
+    }
+
+    /** A finished track may also have a better copy on its way under another id; an unfinished one has just its own. */
+    private fun DownloadTrackEntity.downloadIds(): List<String> =
+        if (state == DownloadState.COMPLETED.name) variantIds(ownerId, trackHash)
+        else listOf(downloadId(ownerId, trackHash, quality))
 
     override suspend fun stopGroup(groupId: String) {
         val owner = ownerProvider.current() ?: return
@@ -380,6 +444,8 @@ class DataDownloadRepository @Inject constructor(
             it.trackHash in members &&
                 (it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name)
         }
+        // The screen shows the change at once; the download manager confirms each track after.
+        setStates(owner, unfinished.map { it.trackHash }, DownloadState.PAUSED)
         onManager { downloadManager ->
             unfinished.forEach {
                 downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), STOP_REASON_USER)
@@ -393,13 +459,22 @@ class DataDownloadRepository @Inject constructor(
         val rows = dao.getTracks(owner.id).filter { it.trackHash in members }
         val paused = rows.filter { it.state == DownloadState.PAUSED.name }
         val failed = rows.filter { it.state == DownloadState.FAILED.name }
-        if (paused.isEmpty() && failed.isEmpty()) return
+        val wantedQuality = appSettingsRepository.downloadQuality.first()
+        val absent = rows.filter { it.state == DownloadState.NOT_DOWNLOADED.name }.map {
+            it.copy(
+                state = DownloadState.QUEUED.name,
+                quality = DownloadBookkeeping.effectiveQuality(wantedQuality, canTranscode.value, it.bitrate)
+            )
+        }
+        if (paused.isEmpty() && failed.isEmpty() && absent.isEmpty()) return
+        setStates(owner, paused.map { it.trackHash }, DownloadState.QUEUED)
         failed.forEach { dao.updateState(owner.id, it.trackHash, DownloadState.QUEUED.name, 0, null, null) }
+        absent.chunked(BATCH).forEach { dao.upsertTracks(it) }
         onManager { downloadManager ->
             paused.forEach {
                 downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), Download.STOP_REASON_NONE)
             }
-            failed.forEach {
+            (failed + absent).forEach {
                 downloadManager.addDownload(request(owner, it.trackHash, it.filepath, it.quality, it.title))
             }
             keepDownloading()
@@ -459,6 +534,7 @@ class DataDownloadRepository @Inject constructor(
         onManager { downloadManager ->
             hashes.forEach { hash -> variantIds(owner.id, hash).forEach(downloadManager::removeDownload) }
         }
+        dismissPausedNotification()
     }
 
     override suspend fun pauseAll() = setStopReason(STOP_REASON_USER)
@@ -524,7 +600,8 @@ class DataDownloadRepository @Inject constructor(
             }
             val local = dao.getGroupTracks(owner.id).filter { it.groupId == group.groupId }.map { it.trackHash }
             val diff = DownloadBookkeeping.syncDiff(serverTracks.map { it.trackHash }, local)
-            download(serverTracks, group.toModel(emptyList()))
+            // Tracks new on the server are listed as not downloaded; fetching them is the user's call.
+            enroll(serverTracks, group.toModel(emptyList()), start = false)
             if (diff.removed.isNotEmpty()) {
                 val byGroup = dao.getGroupTracks(owner.id).groupBy({ it.groupId }, { it.trackHash })
                 val pinned = dao.getTracks(owner.id).filter { it.pinned }.mapTo(HashSet()) { it.trackHash }
@@ -553,9 +630,13 @@ class DataDownloadRepository @Inject constructor(
 
     private suspend fun setStopReason(reason: Int) {
         val owner = ownerProvider.current() ?: return
+        val resuming = reason == Download.STOP_REASON_NONE
         val unfinished = dao.getTracks(owner.id).filter {
-            it.state != DownloadState.COMPLETED.name && it.state != DownloadState.FAILED.name
+            if (resuming) it.state == DownloadState.PAUSED.name
+            else it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name
         }
+        // The screen shows the change at once; the download manager confirms each track after.
+        setStates(owner, unfinished.map { it.trackHash }, if (resuming) DownloadState.QUEUED else DownloadState.PAUSED)
         onManager { downloadManager ->
             unfinished.forEach {
                 downloadManager.setStopReason(downloadId(owner.id, it.trackHash, it.quality), reason)
@@ -612,6 +693,8 @@ class DataDownloadRepository @Inject constructor(
      * are deleted, and only the current owner's downloads are allowed to run.
      */
     private suspend fun reconcile(downloadManager: DownloadManager, owner: DownloadOwner?) {
+        // Earlier versions dropped a removed track's row but left it in its groups, where nothing could fetch it again.
+        dao.deleteGroupTracksWithoutTrack()
         val rows = dao.getAllTracks()
         val (index, cachedKeys) = withContext(Dispatchers.IO) {
             val downloads = downloadManager.downloadIndex.getDownloads().use { cursor ->
@@ -646,6 +729,10 @@ class DataDownloadRepository @Inject constructor(
             val id = downloadId(row.ownerId, row.trackHash, row.quality)
             val mine = owner != null && row.ownerId == owner.id
             val download = byId[id]
+            if (row.state == DownloadState.NOT_DOWNLOADED.name) {
+                if (download != null) downloadManager.removeDownload(id)
+                continue
+            }
             val fileMissing = download == null ||
                 (download.state == Download.STATE_COMPLETED && id !in cachedKeys)
 
@@ -719,6 +806,7 @@ class DataDownloadRepository @Inject constructor(
     // can't start and downloads simply run for as long as the app stays alive.
     /** Keeps unfinished downloads going: the service while the app is around, background work after that. */
     private fun keepDownloading() {
+        dismissPausedNotification()
         startService()
         scope.launch {
             DownloadResumeWorker.schedule(context, appSettingsRepository.downloadWifiOnly.first(), replace = false)
@@ -731,6 +819,9 @@ class DataDownloadRepository @Inject constructor(
             rows.none { it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name }
         }
     }
+
+    private fun dismissPausedNotification() =
+        NotificationManagerCompat.from(context).cancel(SwingDownloadService.PAUSED_NOTIFICATION_ID)
 
     private fun startService() {
         try {
@@ -886,5 +977,6 @@ class DataDownloadRepository @Inject constructor(
         const val SYNC_FETCH_LIMIT = 100_000
         const val STOP_REASON_USER = 1
         const val STOP_REASON_OTHER_OWNER = 2
+        const val BATCH = 500
     }
 }

@@ -73,13 +73,24 @@ class DownloadBookkeepingTest {
     }
 
     @Test
-    fun `only new and failed tracks start a download`() {
+    fun `only new, failed and not downloaded tracks start a download`() {
         assertTrue(DownloadBookkeeping.needsStart(null))
+        assertTrue(DownloadBookkeeping.needsStart(DownloadState.NOT_DOWNLOADED))
         assertTrue(DownloadBookkeeping.needsStart(DownloadState.FAILED))
         assertFalse(DownloadBookkeeping.needsStart(DownloadState.QUEUED))
         assertFalse(DownloadBookkeeping.needsStart(DownloadState.DOWNLOADING))
         assertFalse(DownloadBookkeeping.needsStart(DownloadState.PAUSED))
         assertFalse(DownloadBookkeeping.needsStart(DownloadState.COMPLETED))
+    }
+
+    @Test
+    fun `anything owed counts as pending, what is done or set aside does not`() {
+        assertTrue(DownloadBookkeeping.isPending(DownloadState.QUEUED))
+        assertTrue(DownloadBookkeeping.isPending(DownloadState.DOWNLOADING))
+        assertTrue(DownloadBookkeeping.isPending(DownloadState.PAUSED))
+        assertTrue(DownloadBookkeeping.isPending(DownloadState.FAILED))
+        assertFalse(DownloadBookkeeping.isPending(DownloadState.COMPLETED))
+        assertFalse(DownloadBookkeeping.isPending(DownloadState.NOT_DOWNLOADED))
     }
 
     @Test

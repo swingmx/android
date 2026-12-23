@@ -55,8 +55,23 @@ interface DownloadDao {
     @Query("DELETE FROM download_group WHERE ownerId = :ownerId AND groupId = :groupId")
     suspend fun deleteGroupRow(ownerId: String, groupId: String)
 
+    @Query(
+        "DELETE FROM download_group_track WHERE NOT EXISTS (SELECT 1 FROM download_track t " +
+            "WHERE t.ownerId = download_group_track.ownerId AND t.trackHash = download_group_track.trackHash)"
+    )
+    suspend fun deleteGroupTracksWithoutTrack()
+
     @Query("DELETE FROM download_track WHERE ownerId = :ownerId AND trackHash IN (:trackHashes)")
     suspend fun deleteTracks(ownerId: String, trackHashes: List<String>)
+
+    @Query("UPDATE download_track SET state = :state WHERE ownerId = :ownerId AND trackHash IN (:trackHashes)")
+    suspend fun setStates(ownerId: String, trackHashes: List<String>, state: String)
+
+    @Query(
+        "UPDATE download_track SET state = :state, bytes = 0, failure = NULL, completedAt = NULL, pinned = 0 " +
+            "WHERE ownerId = :ownerId AND trackHash IN (:trackHashes)"
+    )
+    suspend fun resetTracks(ownerId: String, trackHashes: List<String>, state: String)
 
     @Query("UPDATE download_track SET pinned = :pinned WHERE ownerId = :ownerId AND trackHash = :trackHash")
     suspend fun setPinned(ownerId: String, trackHash: String, pinned: Boolean)

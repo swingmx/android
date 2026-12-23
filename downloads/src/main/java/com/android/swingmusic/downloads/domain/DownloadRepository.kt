@@ -34,8 +34,9 @@ interface DownloadRepository {
     suspend fun download(tracks: List<Track>, group: DownloadGroup? = null)
 
     /**
-     * Deletes the download of [trackHash], finished or not. A group that contains it keeps it as a
-     * member, so the group shows as partly downloaded and downloading it again fetches the track.
+     * Deletes the download of [trackHash], finished or not, with anything that had arrived of it.
+     * A group that contains it keeps it as a member that isn't downloaded, so the group shows as
+     * partly downloaded and downloading it again fetches the track.
      */
     suspend fun remove(trackHash: String)
 
@@ -45,8 +46,15 @@ interface DownloadRepository {
      */
     suspend fun stopGroup(groupId: String)
 
-    /** Carries on with the group's stopped downloads and tries its failed ones again. */
+    /** Carries on with the group's stopped downloads, tries its failed ones again and fetches members that aren't downloaded. */
     suspend fun resumeGroup(groupId: String)
+
+    /**
+     * Discards every download that is on its way, stopped or failed, with anything that had
+     * arrived of it: in [groupId], or everywhere without one. Finished tracks stay. A group left
+     * with nothing on the device is removed.
+     */
+    suspend fun cancelPending(groupId: String? = null)
 
     /** Replaces finished downloads with a better copy where the quality setting now allows one. */
     suspend fun upgradeQuality(trackHashes: List<String>)
@@ -71,7 +79,7 @@ interface DownloadRepository {
     /** Returns once nothing of the current user is downloading or waiting its turn. */
     suspend fun awaitDownloadsFinished()
 
-    /** A synced group follows the server: tracks added there are downloaded, removed ones are dropped. */
+    /** A synced group follows the server's track list: tracks added there show as not downloaded yet, removed ones are dropped. */
     suspend fun setAutoSync(groupId: String, enabled: Boolean)
 
     /**

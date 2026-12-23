@@ -1027,9 +1027,10 @@ private fun AnimatedSheetContent(
                                     Spacer(modifier = Modifier.height(6.dp))
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (playingDownload != null) {
+                                        val downloadMark = downloadStatuses.value[track.trackHash].toIndicator()
+                                        if (downloadMark != DownloadIndicator.NotDownloaded) {
                                             TrackDownloadMark(
-                                                state = DownloadIndicator.Downloaded,
+                                                state = downloadMark,
                                                 modifier = Modifier.padding(end = 4.dp)
                                             )
                                         }
@@ -1969,7 +1970,7 @@ private fun QueueSheetOverlay(
 }
 
 private fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
-    null -> DownloadIndicator.NotDownloaded
+    null, DownloadState.NOT_DOWNLOADED -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
     DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)

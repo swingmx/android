@@ -10,6 +10,10 @@
             android:name=".data.SwingDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".data.DownloadActionReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

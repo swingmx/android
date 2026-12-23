@@ -175,7 +175,7 @@ internal fun GroupDownloadControl(
 
 internal fun DownloadStatus?.toIndicator(): DownloadIndicator = asGroupStatus().toIndicator()
 
-private fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
+internal fun DownloadGroupStatus.toIndicator(): DownloadIndicator = when (this) {
     DownloadGroupStatus.NotDownloaded -> DownloadIndicator.NotDownloaded
     is DownloadGroupStatus.InProgress -> DownloadIndicator.InProgress(progress)
     is DownloadGroupStatus.Partial -> DownloadIndicator.Partial(progress)

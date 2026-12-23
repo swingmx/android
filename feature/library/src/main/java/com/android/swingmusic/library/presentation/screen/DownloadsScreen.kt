@@ -3,9 +3,11 @@ package com.android.swingmusic.library.presentation.screen
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SyncDisabled
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -37,7 +39,6 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -58,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +81,10 @@ import com.android.swingmusic.library.presentation.component.LibraryMessage
 import com.android.swingmusic.library.presentation.component.LibrarySnackbarHost
 import com.android.swingmusic.library.presentation.component.LibraryTopBar
 import com.android.swingmusic.library.presentation.component.SectionHeader
+import com.android.swingmusic.library.presentation.component.TrackMenu
+import com.android.swingmusic.downloads.domain.downloadGroupStatus
+import com.android.swingmusic.library.presentation.state.formatDownloadSize
+import com.android.swingmusic.core.domain.util.QueueSource
 import com.android.swingmusic.library.presentation.component.toIndicator
 import com.android.swingmusic.library.presentation.event.DownloadsUiEffect
 import com.android.swingmusic.library.presentation.event.DownloadsUiEvent
@@ -138,6 +144,31 @@ private fun Downloads(
         playbackState = playerUiState.playbackState,
         onEvent = viewModel::onEvent,
         snackbarHostState = snackbarHostState,
+        trackMenu = { track, onDismiss ->
+            val showMessage: (String) -> Unit = { message ->
+                scope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) }
+            }
+            TrackMenu(
+                track = track,
+                isFavourite = uiState.favouriteChanges[track.trackHash] ?: track.isFavorite,
+                baseUrl = uiState.baseUrl,
+                onDismiss = onDismiss,
+                onToggleFavourite = { trackHash, isFavourite ->
+                    viewModel.onEvent(DownloadsUiEvent.OnToggleTrackFavourite(trackHash, isFavourite))
+                },
+                onGotoAlbum = { navigator.gotoAlbumWithInfo(it) },
+                onGotoArtist = { navigator.gotoArtistInfo(it) },
+                onGotoFolder = { name, path -> navigator.gotoSourceFolder(name, path) },
+                onQueue = { queued, playNext ->
+                    mediaControllerViewModel.onQueueEvent(
+                        if (playNext) QueueEvent.PlayNext(track = queued, source = QueueSource.UNKNOWN)
+                        else QueueEvent.AddToQueue(track = queued, source = QueueSource.UNKNOWN)
+                    )
+                    showMessage(if (playNext) "Track added to play next" else "Track added to queue")
+                },
+                onMessage = showMessage
+            )
+        }
     )
 }
 
@@ -163,9 +194,11 @@ private fun DownloadsScreenContent(
     playbackState: PlaybackState,
     onEvent: (DownloadsUiEvent) -> Unit,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    trackMenu: @Composable (track: Track, onDismiss: () -> Unit) -> Unit = { _, _ -> },
 ) {
     val listState = rememberLazyListState()
     val openGroup = uiState.openGroup
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -178,23 +211,28 @@ private fun DownloadsScreenContent(
                 actions = {
                     when {
                         openGroup != null -> {
-                            if (openGroup.canResume) {
-                                DownloadButton(
-                                    state = DownloadIndicator.Partial(
-                                        openGroup.tracks.size.toFloat() / openGroup.trackCount.coerceAtLeast(1)
-                                    ),
-                                    onClick = { onEvent(DownloadsUiEvent.OnResumeGroupClicked(openGroup.group.id)) }
-                                )
-                            }
-                            IconButton(
-                                onClick = { onEvent(DownloadsUiEvent.OnRemoveGroupClicked(openGroup.group.id)) }
-                            ) {
-                                Icon(imageVector = Icons.Rounded.DeleteOutline, contentDescription = "Remove download")
-                            }
+                            val indicator =
+                                downloadGroupStatus(openGroup.group.trackHashes, uiState.statuses).toIndicator()
+                            DownloadButton(
+                                state = indicator,
+                                onClick = {
+                                    when (indicator) {
+                                        is DownloadIndicator.InProgress ->
+                                            onEvent(DownloadsUiEvent.OnPauseGroupClicked(openGroup.group.id))
+                                        DownloadIndicator.Downloaded -> Unit
+                                        else -> onEvent(DownloadsUiEvent.OnResumeGroupClicked(openGroup.group.id))
+                                    }
+                                }
+                            )
+                            OverflowMenu(items = groupMenu(openGroup, onEvent))
                         }
 
                         !uiState.isEmpty -> OverflowMenu(
-                            items = listOf("Remove all" to { onEvent(DownloadsUiEvent.OnRemoveAllClicked) })
+                            items = listOf(
+                                MenuEntry("Remove all", Icons.Rounded.DeleteOutline) {
+                                    onEvent(DownloadsUiEvent.OnRemoveAllClicked)
+                                }
+                            )
                         )
                     }
                 }
@@ -231,18 +269,22 @@ private fun DownloadsScreenContent(
                 }
                 items(openGroup.allTracks, key = { it.trackHash }) { track ->
                     val status = uiState.statuses[track.trackHash]
-                    TrackItem(
-                        track = track,
-                        isCurrentTrack = track.trackHash == nowPlayingTrackHash,
-                        playbackState = playbackState,
-                        baseUrl = uiState.baseUrl,
-                        download = status.toIndicator(),
-                        onClickTrackItem = {
-                            val index = openGroup.tracks.indexOfFirst { it.trackHash == track.trackHash }
-                            if (index >= 0) onEvent(DownloadsUiEvent.OnGroupTrackClicked(index))
-                        },
-                        onClickMoreVert = {}
-                    )
+                    // Only what is on the device plays from here, so the rest is shown dimmed.
+                    Box(modifier = Modifier.alpha(if (status?.state == DownloadState.COMPLETED) 1F else .45F)) {
+                        TrackItem(
+                            track = track,
+                            showMenuIcon = true,
+                            isCurrentTrack = track.trackHash == nowPlayingTrackHash,
+                            playbackState = playbackState,
+                            baseUrl = uiState.baseUrl,
+                            download = status.toIndicator(),
+                            onClickTrackItem = {
+                                val index = openGroup.tracks.indexOfFirst { it.trackHash == track.trackHash }
+                                if (index >= 0) onEvent(DownloadsUiEvent.OnGroupTrackClicked(index))
+                            },
+                            onClickMoreVert = { menuTrack = it }
+                        )
+                    }
                 }
             }
 
@@ -273,9 +315,7 @@ private fun DownloadsScreenContent(
                             item = item,
                             baseUrl = uiState.baseUrl,
                             onClick = { onEvent(DownloadsUiEvent.OnGroupClicked(item.group.id)) },
-                            onResume = { onEvent(DownloadsUiEvent.OnResumeGroupClicked(item.group.id)) },
-                            onRemove = { onEvent(DownloadsUiEvent.OnRemoveGroupClicked(item.group.id)) },
-                            onSyncChange = { onEvent(DownloadsUiEvent.OnGroupSyncChanged(item.group.id, it)) }
+                            menu = groupMenu(item, onEvent)
                         )
                     }
                 }
@@ -294,7 +334,7 @@ private fun DownloadsScreenContent(
                             isCurrentTrack = track.trackHash == nowPlayingTrackHash,
                             playbackState = playbackState,
                             onClick = { onEvent(DownloadsUiEvent.OnLooseTrackClicked(index)) },
-                            onRemove = { onEvent(DownloadsUiEvent.OnRemoveTrackClicked(track.trackHash)) }
+                            onMenu = { menuTrack = track }
                         )
                     }
                     items(uiState.unfinishedLooseTracks, key = { "track:${it.trackHash}" }) { track ->
@@ -304,7 +344,8 @@ private fun DownloadsScreenContent(
                             isCurrentTrack = false,
                             playbackState = playbackState,
                             onClick = {},
-                            onRemove = { onEvent(DownloadsUiEvent.OnRemoveTrackClicked(track.trackHash)) }
+                            onMenu = { menuTrack = track },
+                            dimmed = true
                         )
                     }
                 }
@@ -316,7 +357,9 @@ private fun DownloadsScreenContent(
         ConfirmDialog(
             title = "Remove download?",
             text = "\"${group.name}\" is removed from this device. Songs that another download " +
-                "still contains are kept.",
+                "still contains are kept." + freesLabel(
+                    uiState.groups.firstOrNull { it.group.id == group.id }?.freeableBytes ?: 0L
+                ),
             confirmLabel = "Remove",
             onConfirm = { onEvent(DownloadsUiEvent.OnRemoveGroupConfirmed) },
             onDismiss = { onEvent(DownloadsUiEvent.OnDialogDismissed) }
@@ -326,12 +369,50 @@ private fun DownloadsScreenContent(
     if (uiState.showRemoveAllDialog) {
         ConfirmDialog(
             title = "Remove all downloads?",
-            text = "Every downloaded song is deleted from this device. Your library on the server isn't touched.",
+            text = "Every downloaded song is deleted from this device. Your library on the server isn't touched." +
+                freesLabel(uiState.totalBytes),
             confirmLabel = "Remove all",
             onConfirm = { onEvent(DownloadsUiEvent.OnRemoveAllConfirmed) },
             onDismiss = { onEvent(DownloadsUiEvent.OnDialogDismissed) }
         )
     }
+
+    if (uiState.showCancelAllDialog) {
+        ConfirmDialog(
+            title = "Cancel downloads?",
+            text = "${songCountLabel(uiState.remainingCount + uiState.failedCount)} still to download " +
+                "are discarded, with anything that has arrived of them. Downloaded songs are kept.",
+            confirmLabel = "Cancel downloads",
+            dismissLabel = "Keep",
+            onConfirm = { onEvent(DownloadsUiEvent.OnCancelAllConfirmed) },
+            onDismiss = { onEvent(DownloadsUiEvent.OnDialogDismissed) }
+        )
+    }
+
+    menuTrack?.let { track -> trackMenu(track) { menuTrack = null } }
+}
+
+private fun freesLabel(bytes: Long): String = if (bytes > 0) " This frees ${formatDownloadSize(bytes)}." else ""
+
+/** The menu of a downloaded collection, for its row and for its own page. */
+private fun groupMenu(item: DownloadedGroup, onEvent: (DownloadsUiEvent) -> Unit): List<MenuEntry> = buildList {
+    val id = item.group.id
+    if (item.isRunning) {
+        add(MenuEntry("Pause download", Icons.Rounded.Pause) { onEvent(DownloadsUiEvent.OnPauseGroupClicked(id)) })
+    } else if (item.canResume) {
+        add(MenuEntry("Resume download", Icons.Rounded.ArrowDownward) { onEvent(DownloadsUiEvent.OnResumeGroupClicked(id)) })
+    }
+    if (item.hasPending) {
+        add(MenuEntry("Cancel download", Icons.Rounded.Close) { onEvent(DownloadsUiEvent.OnCancelGroupPendingClicked(id)) })
+    }
+    if (item.canSync) {
+        if (item.group.autoSync) {
+            add(MenuEntry("Stop syncing", Icons.Rounded.SyncDisabled) { onEvent(DownloadsUiEvent.OnGroupSyncChanged(id, false)) })
+        } else {
+            add(MenuEntry("Keep in sync", Icons.Rounded.Sync) { onEvent(DownloadsUiEvent.OnGroupSyncChanged(id, true)) })
+        }
+    }
+    add(MenuEntry("Remove download", Icons.Rounded.DeleteOutline) { onEvent(DownloadsUiEvent.OnRemoveGroupClicked(id)) })
 }
 
 @Composable
@@ -341,26 +422,21 @@ private fun LooseTrackRow(
     isCurrentTrack: Boolean,
     playbackState: PlaybackState,
     onClick: () -> Unit,
-    onRemove: () -> Unit,
+    onMenu: () -> Unit,
+    dimmed: Boolean = false,
 ) {
-    TrackItem(
-        track = track,
-        isCurrentTrack = isCurrentTrack,
-        playbackState = playbackState,
-        baseUrl = uiState.baseUrl,
-        download = uiState.statuses[track.trackHash].toIndicator(),
-        onClickTrackItem = onClick,
-        onClickMoreVert = {},
-        trailingContent = {
-            IconButton(onClick = onRemove) {
-                Icon(
-                    imageVector = Icons.Rounded.RemoveCircleOutline,
-                    contentDescription = "Remove download",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    )
+    Box(modifier = Modifier.alpha(if (dimmed) .45F else 1F)) {
+        TrackItem(
+            track = track,
+            showMenuIcon = true,
+            isCurrentTrack = isCurrentTrack,
+            playbackState = playbackState,
+            baseUrl = uiState.baseUrl,
+            download = uiState.statuses[track.trackHash].toIndicator(),
+            onClickTrackItem = onClick,
+            onClickMoreVert = { onMenu() }
+        )
+    }
 }
 
 @Composable
@@ -420,14 +496,30 @@ private fun InProgressSection(uiState: DownloadsUiState, onEvent: (DownloadsUiEv
                 Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Retry failed")
             }
         }
-        when {
-            uiState.activeCount > 0 -> FilledTonalIconButton(onClick = { onEvent(DownloadsUiEvent.OnPauseAllClicked) }) {
-                Icon(imageVector = Icons.Rounded.Pause, contentDescription = "Pause all")
+        if (uiState.activeCount > 0 || uiState.pausedCount > 0) {
+            // Shows what the downloads are doing, and switches it: the arrow pulses while they run.
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .08F))
+            ) {
+                DownloadButton(
+                    state = if (uiState.activeCount > 0) DownloadIndicator.InProgress(progress) else DownloadIndicator.Partial(progress),
+                    onClick = {
+                        onEvent(
+                            if (uiState.activeCount > 0) DownloadsUiEvent.OnPauseAllClicked
+                            else DownloadsUiEvent.OnResumeAllClicked
+                        )
+                    }
+                )
             }
-
-            uiState.pausedCount > 0 -> FilledTonalIconButton(onClick = { onEvent(DownloadsUiEvent.OnResumeAllClicked) }) {
-                Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = "Resume all")
-            }
+        }
+        IconButton(onClick = { onEvent(DownloadsUiEvent.OnCancelAllClicked) }) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Cancel downloads",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -476,9 +568,7 @@ private fun GroupRow(
     item: DownloadedGroup,
     baseUrl: String,
     onClick: () -> Unit,
-    onResume: () -> Unit,
-    onRemove: () -> Unit,
-    onSyncChange: (Boolean) -> Unit
+    menu: List<MenuEntry>
 ) {
     Row(
         modifier = Modifier
@@ -504,15 +594,7 @@ private fun GroupRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        OverflowMenu(
-            items = buildList {
-                if (item.canResume) add("Resume download" to onResume)
-                if (item.canSync) {
-                    add((if (item.group.autoSync) "Stop syncing" else "Keep in sync") to { onSyncChange(!item.group.autoSync) })
-                }
-                add("Remove download" to onRemove)
-            }
-        )
+        OverflowMenu(items = menu)
     }
 }
 
@@ -558,20 +640,23 @@ private fun DownloadGroupKind.icon(): ImageVector = when (this) {
     DownloadGroupKind.MIX -> Icons.Rounded.AutoAwesome
 }
 
+private class MenuEntry(val label: String, val icon: ImageVector, val onClick: () -> Unit)
+
 @Composable
-private fun OverflowMenu(items: List<Pair<String, () -> Unit>>) {
+private fun OverflowMenu(items: List<MenuEntry>) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(imageVector = Icons.Rounded.MoreVert, contentDescription = "More")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            items.forEach { (label, onClick) ->
+            items.forEach { entry ->
                 DropdownMenuItem(
-                    text = { Text(label) },
+                    text = { Text(entry.label) },
+                    leadingIcon = { Icon(imageVector = entry.icon, contentDescription = null) },
                     onClick = {
                         expanded = false
-                        onClick()
+                        entry.onClick()
                     }
                 )
             }
@@ -586,6 +671,7 @@ private fun ConfirmDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    dismissLabel: String = "Cancel",
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -594,7 +680,7 @@ private fun ConfirmDialog(
         confirmButton = {
             TextButton(onClick = onConfirm) { Text(confirmLabel, color = MaterialTheme.colorScheme.error) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } }
     )
 }
 

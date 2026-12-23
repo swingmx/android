@@ -2,7 +2,11 @@ package com.android.swingmusic.downloads.domain
 
 import com.android.swingmusic.core.domain.model.Track
 
-enum class DownloadState { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED }
+/**
+ * [NOT_DOWNLOADED] is a track a downloaded group contains that isn't on the device and isn't on
+ * its way: it was cancelled or removed on its own, or it joined the group on the server later.
+ */
+enum class DownloadState { QUEUED, DOWNLOADING, COMPLETED, FAILED, PAUSED, NOT_DOWNLOADED }
 
 enum class DownloadFailure { NOT_FOUND, NO_SPACE, UNAUTHORIZED, UNKNOWN }
 

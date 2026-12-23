@@ -11,7 +11,9 @@ import java.util.Locale
 
 /**
  * A downloaded group with its finished [tracks] in display order. [allTracks] also holds the ones
- * that are on their way, stopped or failed, and [canResume] says some are stopped or failed.
+ * that aren't on the device. [canResume] says some are paused, failed or not downloaded,
+ * [isRunning] that some are on their way and [hasPending] that there is something to cancel.
+ * [freeableBytes] is the space removing the group gives back.
  */
 @Immutable
 internal data class DownloadedGroup(
@@ -19,6 +21,9 @@ internal data class DownloadedGroup(
     val tracks: List<Track> = emptyList(),
     val allTracks: List<Track> = tracks,
     val canResume: Boolean = false,
+    val isRunning: Boolean = false,
+    val hasPending: Boolean = false,
+    val freeableBytes: Long = 0L,
 ) {
     val trackCount: Int = group.trackHashes.distinct().size
 
@@ -70,6 +75,9 @@ internal data class DownloadsUiState(
     val openGroupId: String? = null,
     val groupPendingRemoval: DownloadGroup? = null,
     val showRemoveAllDialog: Boolean = false,
+    val showCancelAllDialog: Boolean = false,
+    /** Favourite changes made from this screen, by track hash; the saved track info isn't updated. */
+    val favouriteChanges: Map<String, Boolean> = emptyMap(),
 ) {
     val openGroup: DownloadedGroup?
         get() = openGroupId?.let { id -> groups.firstOrNull { it.group.id == id } }

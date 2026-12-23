@@ -1,5 +1,6 @@
 package com.android.swingmusic.album.presentation.screen
 
+import com.android.swingmusic.album.presentation.state.AlbumWithInfoState
 import com.android.swingmusic.playlist.domain.toPlaylistTarget
 import android.annotation.SuppressLint
 import android.content.res.Configuration
@@ -117,6 +118,9 @@ import com.android.swingmusic.uicomponent.presentation.component.OptionsItemType
 import com.android.swingmusic.uicomponent.presentation.component.ScrimTopBar
 import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.component.CustomTrackBottomSheet
+import com.android.swingmusic.uicomponent.presentation.component.ItemOption
+import com.android.swingmusic.uicomponent.presentation.component.groupDownloadOptions
+import com.android.swingmusic.downloads.presentation.groupHasPending
 import com.android.swingmusic.uicomponent.presentation.component.UPGRADE_DOWNLOAD_MESSAGE
 import com.android.swingmusic.uicomponent.presentation.component.trackMenuItems
 import com.android.swingmusic.uicomponent.presentation.component.TrackMenuOption
@@ -157,8 +161,10 @@ fun AlbumWithInfo(
     onGotoArtist: (hash: String) -> Unit,
     downloadStatuses: Map<String, DownloadStatus> = emptyMap(),
     downloadButton: @Composable () -> Unit = {},
+    downloadOptions: @Composable () -> List<ItemOption> = { emptyList() },
     isOfflineCopy: Boolean = false,
 ) {
+    val extraOptions = downloadOptions()
     val versionContainerColor = Color(0x26DACC32)
     val versionTextColor = Color(0xFFDACC32)
 
@@ -198,7 +204,8 @@ fun AlbumWithInfo(
                 onAddToPlaylist = { showAddToPlaylistSheet = true },
                 onAddToCollection = { showAddToCollectionSheet = true },
                 brandColours = searchOnBrandColours,
-                onToggleBrandColours = onToggleSearchOnBrandColours
+                onToggleBrandColours = onToggleSearchOnBrandColours,
+                extraOptions = extraOptions
             )
         }
 
@@ -902,22 +909,7 @@ fun AlbumWithInfoScreen(
                             isOfflineCopy = albumWithInfoState.isOfflineCopy,
                             downloadStatuses = downloadStatuses,
                             downloadButton = {
-                                val albumInfo = albumWithInfoState.infoResource.data?.albumInfo
-                                // Offline only the tracks already saved with the album are known, so
-                                // those are handed over and an album never downloaded gets no button.
-                                val tracks = if (albumWithInfoState.isOfflineCopy) {
-                                    albumWithInfoState.offlineGroupTracks
-                                } else {
-                                    albumWithInfoState.orderedTracks
-                                }
-                                if (albumInfo != null && tracks.isNotEmpty()) {
-                                    val group = DownloadGroup(
-                                        id = DownloadGroup.albumId(albumHash),
-                                        kind = DownloadGroupKind.ALBUM,
-                                        name = albumInfo.title,
-                                        image = albumInfo.image,
-                                        snapshot = albumWithInfoState.snapshot
-                                    )
+                                albumWithInfoState.downloadGroup(albumHash)?.let { (group, tracks) ->
                                     AlbumDownloadButton(
                                         group = group,
                                         statuses = downloadStatuses,
@@ -925,6 +917,20 @@ fun AlbumWithInfoScreen(
                                         onDownload = { trackDownloadsViewModel.requestGroupDownload(tracks, group) }
                                     )
                                 }
+                            },
+                            downloadOptions = {
+                                albumWithInfoState.downloadGroup(albumHash)?.let { (group, tracks) ->
+                                    val groups by trackDownloadsViewModel.groups.collectAsState()
+                                    groupDownloadOptions(
+                                        state = groupDownloadStatus(group.id, groups, downloadStatuses).toIndicator(),
+                                        name = group.name,
+                                        hasPending = groupHasPending(group.id, groups, downloadStatuses),
+                                        onDownload = { trackDownloadsViewModel.requestGroupDownload(tracks, group) },
+                                        onPause = { trackDownloadsViewModel.stopGroup(group.id) },
+                                        onCancelPending = { trackDownloadsViewModel.cancelPending(group.id) },
+                                        onRemove = { trackDownloadsViewModel.removeGroup(group.id) }
+                                    )
+                                }.orEmpty()
                             },
                             onGetSheetAction = { track, sheetAction ->
                                 when (sheetAction) {
@@ -1026,6 +1032,23 @@ private fun OfflineCopyHint(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .85F)
         )
     )
+}
+
+/**
+ * The album as a download group with the tracks to hand over. Offline only the tracks already
+ * saved with the album are known, so an album never downloaded gives null.
+ */
+private fun AlbumWithInfoState.downloadGroup(albumHash: String): Pair<DownloadGroup, List<Track>>? {
+    val albumInfo = infoResource.data?.albumInfo ?: return null
+    val tracks = if (isOfflineCopy) offlineGroupTracks else orderedTracks
+    if (tracks.isEmpty()) return null
+    return DownloadGroup(
+        id = DownloadGroup.albumId(albumHash),
+        kind = DownloadGroupKind.ALBUM,
+        name = albumInfo.title,
+        image = albumInfo.image,
+        snapshot = snapshot
+    ) to tracks
 }
 
 @Composable

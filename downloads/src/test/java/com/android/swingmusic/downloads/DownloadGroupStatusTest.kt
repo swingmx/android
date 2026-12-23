@@ -32,6 +32,22 @@ class DownloadGroupStatusTest {
     }
 
     @Test
+    fun `a member that isn't downloaded makes the group partly downloaded`() {
+        val statuses = mapOf("a" to completed, "b" to DownloadStatus(DownloadState.NOT_DOWNLOADED))
+        assertEquals(
+            DownloadGroupStatus.Partial(.5F, completedCount = 1, totalCount = 2, failedCount = 0),
+            downloadGroupStatus(listOf("a", "b"), statuses)
+        )
+    }
+
+    @Test
+    fun `only members that aren't downloaded is not downloaded`() {
+        val statuses = mapOf("a" to DownloadStatus(DownloadState.NOT_DOWNLOADED))
+        assertEquals(DownloadGroupStatus.NotDownloaded, downloadGroupStatus(listOf("a"), statuses))
+        assertEquals(TrackDownloadOption.Download, statuses["a"].toMenuOption())
+    }
+
+    @Test
     fun `every track completed is downloaded`() {
         val statuses = mapOf("a" to completed, "b" to completed, "other" to queued)
         assertEquals(DownloadGroupStatus.Downloaded, downloadGroupStatus(listOf("a", "b"), statuses))

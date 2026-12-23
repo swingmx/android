@@ -37,6 +37,7 @@ fun downloadGroupStatus(
         when (status.state) {
             DownloadState.COMPLETED -> completed++
             DownloadState.FAILED -> failed++
+            DownloadState.NOT_DOWNLOADED -> Unit
             DownloadState.QUEUED, DownloadState.DOWNLOADING, DownloadState.PAUSED -> {
                 if (status.state == DownloadState.PAUSED) paused++ else running++
                 status.progress?.let {
@@ -59,7 +60,7 @@ fun downloadGroupStatus(
 
 /** The status of a single track, in the same terms as a group's. */
 fun DownloadStatus?.asGroupStatus(): DownloadGroupStatus = when (this?.state) {
-    null -> DownloadGroupStatus.NotDownloaded
+    null, DownloadState.NOT_DOWNLOADED -> DownloadGroupStatus.NotDownloaded
     DownloadState.COMPLETED -> DownloadGroupStatus.Downloaded
     DownloadState.FAILED -> DownloadGroupStatus.Failed(1)
     DownloadState.QUEUED, DownloadState.DOWNLOADING ->

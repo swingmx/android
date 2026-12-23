@@ -51,8 +51,10 @@ fun trackMenuItems(
     when (download) {
         TrackDownloadOption.Download ->
             item(TrackMenuOption.Download, "Download", R.drawable.arrow_downward, BottomSheetAction.Download)
-        TrackDownloadOption.ResumeDownload ->
+        TrackDownloadOption.ResumeDownload -> {
             item(TrackMenuOption.Download, "Resume Download", R.drawable.arrow_downward, BottomSheetAction.Download)
+            item(TrackMenuOption.Download, "Cancel Download", R.drawable.download_cancel, BottomSheetAction.RemoveDownload)
+        }
         TrackDownloadOption.CancelDownload ->
             item(TrackMenuOption.Download, "Cancel Download", R.drawable.download_cancel, BottomSheetAction.RemoveDownload)
         TrackDownloadOption.RemoveDownload ->

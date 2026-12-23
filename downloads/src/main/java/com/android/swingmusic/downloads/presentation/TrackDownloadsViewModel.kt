@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.core.domain.model.Track
 import com.android.swingmusic.core.domain.util.TrackDownloadOption
 import com.android.swingmusic.downloads.data.DownloadPrecheck
+import com.android.swingmusic.downloads.domain.DownloadBookkeeping
 import com.android.swingmusic.downloads.domain.DownloadGroup
 import com.android.swingmusic.downloads.domain.DownloadGroupStatus
 import com.android.swingmusic.downloads.domain.DownloadRepository
@@ -126,6 +127,11 @@ class TrackDownloadsViewModel @Inject constructor(
         downloadsScope.launch { downloadRepository.upgradeQuality(listOf(trackHash)) }
     }
 
+    /** Discards what the group still owes: tracks on their way, stopped or failed. Finished ones stay. */
+    fun cancelPending(groupId: String) {
+        downloadsScope.launch { downloadRepository.cancelPending(groupId) }
+    }
+
     fun removeGroup(groupId: String) {
         downloadsScope.launch { downloadRepository.removeGroup(groupId) }
     }
@@ -139,7 +145,7 @@ class TrackDownloadsViewModel @Inject constructor(
 
 /** The menu item to offer for a track in this download state. */
 fun DownloadStatus?.toMenuOption(): TrackDownloadOption = when (this?.state) {
-    null, DownloadState.FAILED -> TrackDownloadOption.Download
+    null, DownloadState.FAILED, DownloadState.NOT_DOWNLOADED -> TrackDownloadOption.Download
     DownloadState.PAUSED -> TrackDownloadOption.ResumeDownload
     DownloadState.COMPLETED -> TrackDownloadOption.RemoveDownload
     DownloadState.QUEUED, DownloadState.DOWNLOADING -> TrackDownloadOption.CancelDownload
@@ -164,4 +170,13 @@ fun groupDownloadCounts(
 ): Pair<Int, Int> {
     val hashes = groups[groupId]?.trackHashes.orEmpty()
     return hashes.count { statuses[it]?.state == DownloadState.COMPLETED } to hashes.size
+}
+
+/** Whether some of the group [groupId] is on its way, paused or failed, i.e. there is something to cancel. */
+fun groupHasPending(
+    groupId: String,
+    groups: Map<String, DownloadGroup>,
+    statuses: Map<String, DownloadStatus>
+): Boolean = groups[groupId]?.trackHashes.orEmpty().any { hash ->
+    statuses[hash]?.state?.let(DownloadBookkeeping::isPending) == true
 }

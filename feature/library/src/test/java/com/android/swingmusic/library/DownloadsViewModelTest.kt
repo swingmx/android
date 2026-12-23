@@ -78,6 +78,7 @@ class FakeDownloadRepository(
     override suspend fun removeGroup(groupId: String) = record("removeGroup:$groupId")
     override suspend fun stopGroup(groupId: String) = record("stopGroup:$groupId")
     override suspend fun resumeGroup(groupId: String) = record("resumeGroup:$groupId")
+    override suspend fun cancelPending(groupId: String?) = record("cancelPending:$groupId")
     override suspend fun upgradeQuality(trackHashes: List<String>) = record("upgradeQuality")
     override suspend fun awaitDownloadsFinished() = Unit
     override suspend fun removeAll() = record("removeAll")
@@ -96,7 +97,7 @@ class DownloadsViewModelTest {
     @get:Rule val mainDispatcherRule = MainDispatcherRule()
 
     private fun viewModel(repository: FakeDownloadRepository) =
-        DownloadsViewModel(FakeLibraryRepository(), repository)
+        DownloadsViewModel(FakeLibraryRepository(), repository, FakeFavouritesRepository())
 
     private fun library() = FakeDownloadRepository(
         tracks = listOf(
@@ -288,14 +289,23 @@ class DownloadsViewModelTest {
         val repository = library()
         val viewModel = viewModel(repository)
 
-        viewModel.onEvent(DownloadsUiEvent.OnRemoveTrackClicked("e"))
+        viewModel.onEvent(DownloadsUiEvent.OnPauseGroupClicked(album.id))
+        viewModel.onEvent(DownloadsUiEvent.OnCancelGroupPendingClicked(album.id))
+        viewModel.onEvent(DownloadsUiEvent.OnCancelAllClicked)
+        viewModel.onEvent(DownloadsUiEvent.OnCancelAllConfirmed)
         viewModel.onEvent(DownloadsUiEvent.OnPauseAllClicked)
         viewModel.onEvent(DownloadsUiEvent.OnResumeAllClicked)
         viewModel.onEvent(DownloadsUiEvent.OnRetryFailedClicked)
         viewModel.onEvent(DownloadsUiEvent.OnRemoveAllClicked)
         viewModel.onEvent(DownloadsUiEvent.OnRemoveAllConfirmed)
 
-        assertEquals(listOf("remove:e", "pauseAll", "resumeAll", "retryFailed", "removeAll"), repository.calls)
+        assertEquals(
+            listOf(
+                "stopGroup:${album.id}", "cancelPending:${album.id}", "cancelPending:null",
+                "pauseAll", "resumeAll", "retryFailed", "removeAll"
+            ),
+            repository.calls
+        )
     }
 
     @Test
@@ -303,8 +313,56 @@ class DownloadsViewModelTest {
         val repository = library().apply { failWith = IllegalStateException("disk") }
         val viewModel = viewModel(repository)
 
-        viewModel.onEvent(DownloadsUiEvent.OnRemoveTrackClicked("e"))
+        viewModel.onEvent(DownloadsUiEvent.OnPauseAllClicked)
 
         assertEquals(DownloadsUiEffect.ShowSnackbar("Couldn't update downloads"), viewModel.uiEffect.first())
+    }
+
+    @Test
+    fun `a member that isn't downloaded can be resumed but leaves nothing to cancel`() {
+        val repository = FakeDownloadRepository(
+            tracks = listOf(
+                downloaded("a", trackNumber = 1),
+                downloaded("b", trackNumber = 2, state = DownloadState.NOT_DOWNLOADED),
+                downloaded("c", trackNumber = 3),
+            ),
+            groups = listOf(album)
+        )
+        val group = viewModel(repository).uiState.value.groups.single()
+
+        assertTrue(group.canResume)
+        assertFalse(group.isRunning)
+        assertFalse(group.hasPending)
+        assertEquals(listOf("a", "b", "c"), group.allTracks.map { it.trackHash })
+        assertEquals(listOf("a", "c"), group.tracks.map { it.trackHash })
+    }
+
+    @Test
+    fun `removing a group frees only the tracks nothing else keeps`() {
+        val repository = FakeDownloadRepository(
+            tracks = listOf(
+                downloaded("a", pinned = true),
+                downloaded("b"),
+                downloaded("c"),
+                downloaded("d"),
+            ),
+            groups = listOf(album, playlist)
+        )
+        val groups = viewModel(repository).uiState.value.groups
+
+        val bytes = repository.tracks.value.associate { it.track.trackHash to it.bytes }
+        assertEquals(bytes.getValue("b") + bytes.getValue("c"), groups[0].freeableBytes)
+        assertEquals(bytes.getValue("d"), groups[1].freeableBytes)
+    }
+
+    @Test
+    fun `a favourite change from the track menu is remembered for the heart`() {
+        val favourites = FakeFavouritesRepository()
+        val viewModel = DownloadsViewModel(FakeLibraryRepository(), library(), favourites)
+
+        viewModel.onEvent(DownloadsUiEvent.OnToggleTrackFavourite("a", isFavourite = false))
+
+        assertEquals(listOf("a" to true), favourites.setFavouriteCalls)
+        assertEquals(mapOf("a" to true), viewModel.uiState.value.favouriteChanges)
     }
 }

@@ -1,5 +1,8 @@
 package com.android.swingmusic.library.presentation.viewmodel
 
+import com.android.swingmusic.core.data.util.Resource
+import com.android.swingmusic.library.domain.FavouriteType
+import com.android.swingmusic.library.domain.FavouritesRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.swingmusic.core.domain.model.Track
@@ -30,6 +33,7 @@ import javax.inject.Inject
 internal class DownloadsViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
+    private val favouritesRepository: FavouritesRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DownloadsUiState())
@@ -56,9 +60,7 @@ internal class DownloadsViewModel @Inject constructor(
             DownloadsUiEvent.OnPlayAllClicked -> play(_uiState.value.tracks, 0, shuffle = false)
             DownloadsUiEvent.OnShuffleAllClicked -> play(_uiState.value.tracks, 0, shuffle = true)
             is DownloadsUiEvent.OnLooseTrackClicked -> play(_uiState.value.looseTracks, event.index, shuffle = false)
-            is DownloadsUiEvent.OnRemoveTrackClicked -> change("Download removed") {
-                downloadRepository.remove(event.trackHash)
-            }
+            is DownloadsUiEvent.OnToggleTrackFavourite -> toggleFavourite(event.trackHash, event.isFavourite)
 
             is DownloadsUiEvent.OnGroupClicked -> updateUiState { copy(openGroupId = event.groupId) }
             DownloadsUiEvent.OnGroupPlayClicked -> playOpenGroup(0, shuffle = false)
@@ -66,6 +68,14 @@ internal class DownloadsViewModel @Inject constructor(
             is DownloadsUiEvent.OnGroupTrackClicked -> playOpenGroup(event.index, shuffle = false)
             is DownloadsUiEvent.OnResumeGroupClicked -> change {
                 downloadRepository.resumeGroup(event.groupId)
+            }
+
+            is DownloadsUiEvent.OnPauseGroupClicked -> change {
+                downloadRepository.stopGroup(event.groupId)
+            }
+
+            is DownloadsUiEvent.OnCancelGroupPendingClicked -> change("Pending downloads cancelled") {
+                downloadRepository.cancelPending(event.groupId)
             }
 
             is DownloadsUiEvent.OnRemoveGroupClicked -> updateUiState {
@@ -80,7 +90,13 @@ internal class DownloadsViewModel @Inject constructor(
             }
 
             DownloadsUiEvent.OnDialogDismissed -> updateUiState {
-                copy(groupPendingRemoval = null, showRemoveAllDialog = false)
+                copy(groupPendingRemoval = null, showRemoveAllDialog = false, showCancelAllDialog = false)
+            }
+
+            DownloadsUiEvent.OnCancelAllClicked -> updateUiState { copy(showCancelAllDialog = true) }
+            DownloadsUiEvent.OnCancelAllConfirmed -> {
+                updateUiState { copy(showCancelAllDialog = false) }
+                change("Pending downloads cancelled") { downloadRepository.cancelPending() }
             }
 
             is DownloadsUiEvent.OnGroupSyncChanged -> change {
@@ -106,9 +122,17 @@ internal class DownloadsViewModel @Inject constructor(
                 val finishedTracks = finished.map { it.track }
                 val allTracks = downloads.map { it.track }
                 val resumable = unfinished
-                    .filter { it.state == DownloadState.PAUSED || it.state == DownloadState.FAILED }
+                    .filter { it.state != DownloadState.QUEUED && it.state != DownloadState.DOWNLOADING }
+                    .mapTo(HashSet()) { it.track.trackHash }
+                val running = unfinished
+                    .filter { it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING }
+                    .mapTo(HashSet()) { it.track.trackHash }
+                val pending = unfinished
+                    .filter { DownloadBookkeeping.isPending(it.state) }
                     .mapTo(HashSet()) { it.track.trackHash }
                 val grouped = groups.flatMapTo(HashSet()) { it.trackHashes }
+                val pinned = downloads.filter { it.pinned }.mapTo(HashSet()) { it.track.trackHash }
+                val finishedBytes = finished.associate { it.track.trackHash to it.bytes }
                 val observed: DownloadsUiState.() -> DownloadsUiState = {
                     copy(
                         isLoading = false,
@@ -119,7 +143,14 @@ internal class DownloadsViewModel @Inject constructor(
                                 group = group,
                                 tracks = DownloadBookkeeping.ordered(finishedTracks, group),
                                 allTracks = DownloadBookkeeping.ordered(allTracks, group),
-                                canResume = group.trackHashes.any { it in resumable }
+                                canResume = group.trackHashes.any { it in resumable },
+                                isRunning = group.trackHashes.any { it in running },
+                                hasPending = group.trackHashes.any { it in pending },
+                                freeableBytes = DownloadBookkeeping.tracksToDelete(
+                                    group.trackHashes,
+                                    groups.filter { it.id != group.id }.map { it.trackHashes },
+                                    pinned
+                                ).sumOf { finishedBytes[it] ?: 0L }
                             )
                         },
                         looseTracks = finished
@@ -152,6 +183,17 @@ internal class DownloadsViewModel @Inject constructor(
         _uiEffect.trySend(
             DownloadsUiEffect.PlayTracks(tracks, startIndex.coerceIn(0, tracks.lastIndex), shuffle, source)
         )
+    }
+
+    private fun toggleFavourite(trackHash: String, isFavourite: Boolean) {
+        viewModelScope.launch {
+            val result = favouritesRepository.setFavourite(trackHash, FavouriteType.TRACK, !isFavourite)
+            if (result is Resource.Success) {
+                updateUiState { copy(favouriteChanges = favouriteChanges + (trackHash to !isFavourite)) }
+            } else {
+                _uiEffect.trySend(DownloadsUiEffect.ShowSnackbar(result.message ?: "Couldn't update favourites"))
+            }
+        }
     }
 
     private fun removePendingGroup() {

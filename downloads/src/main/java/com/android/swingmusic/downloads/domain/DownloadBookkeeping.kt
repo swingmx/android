@@ -22,9 +22,13 @@ object DownloadBookkeeping {
     fun deleteWhenUnpinned(trackHash: String, groups: Collection<List<String>>): Boolean =
         groups.none { trackHash in it }
 
-    /** A new download starts for tracks never requested and for failed ones; anything else is left alone. */
+    /** A new download starts for tracks that aren't on the device or on their way, and for failed ones. */
     fun needsStart(current: DownloadState?): Boolean =
-        current == null || current == DownloadState.FAILED
+        current == null || current == DownloadState.FAILED || current == DownloadState.NOT_DOWNLOADED
+
+    /** Whether a download in this state is still owed: on its way, stopped or failed. */
+    fun isPending(state: DownloadState): Boolean =
+        state != DownloadState.COMPLETED && state != DownloadState.NOT_DOWNLOADED
 
     /** An album plays in disc and track order; every other group keeps the order it was saved in. */
     fun ordered(tracks: List<Track>, group: DownloadGroup): List<Track> {

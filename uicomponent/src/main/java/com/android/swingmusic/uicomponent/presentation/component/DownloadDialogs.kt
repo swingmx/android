@@ -88,7 +88,7 @@ fun NotEnoughStorageDialog(
 }
 
 /**
- * Asks before stopping a running download, showing how far it got. [progress] (0..1) fills the
+ * Asks before pausing a running download, showing how far it got. [progress] (0..1) fills the
  * bar; without it the bar shows [completedCount] of [totalCount].
  */
 @Composable
@@ -103,7 +103,7 @@ fun StopDownloadDialog(
     val fraction = (progress ?: if (totalCount > 0) completedCount.toFloat() / totalCount else 0F).coerceIn(0F, 1F)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Stop downloading?") },
+        title = { Text("Pause download?") },
         text = {
             Column {
                 Text(
@@ -135,21 +135,23 @@ fun StopDownloadDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Stop") } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Pause") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Keep downloading") } }
     )
 }
 
-/** Asked before the downloaded copy of [name] is deleted. */
+/** Asked before the downloaded copy of [name] is deleted. [freedBytes], when known, is the space that gives back. */
 @Composable
 fun RemoveDownloadDialog(
     name: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    freedBytes: Long? = null,
 ) {
     DownloadDialog(
         title = "Remove download?",
-        text = "$name will no longer be available offline.",
+        text = "$name will no longer be available offline." +
+            (freedBytes?.takeIf { it > 0 }?.let { " This frees ${Formatter.formatShortFileSize(LocalContext.current, it)}." } ?: ""),
         confirmLabel = "Remove",
         confirmColor = MaterialTheme.colorScheme.error,
         onConfirm = onConfirm,

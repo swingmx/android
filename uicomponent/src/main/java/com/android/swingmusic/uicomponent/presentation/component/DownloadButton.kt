@@ -1,11 +1,14 @@
 package com.android.swingmusic.uicomponent.presentation.component
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowCircleDown
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -23,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
@@ -30,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.android.swingmusic.uicomponent.R
 import com.android.swingmusic.uicomponent.presentation.theme.SwingMusicTheme
 
 /** What a download control or mark shows for a track or a group of tracks. */
@@ -48,9 +53,9 @@ sealed interface DownloadIndicator {
 }
 
 /**
- * Top bar button for downloading what a screen shows: an arrow to start, a ring with a stop square
- * while downloading, a still ring with an arrow when it stopped part way, the downloaded mark when
- * everything is there and a retry arrow after a failure.
+ * Top bar button for downloading what a screen shows: an arrow in a ring that fills as the download
+ * arrives (the arrow pulses while it is running and is still when paused or not started), the
+ * downloaded mark when everything is there and a retry arrow after a failure.
  */
 @Composable
 fun DownloadButton(
@@ -61,7 +66,7 @@ fun DownloadButton(
 ) {
     val description = when (state) {
         DownloadIndicator.NotDownloaded -> "Download"
-        is DownloadIndicator.InProgress -> "Stop Download"
+        is DownloadIndicator.InProgress -> "Pause Download"
         is DownloadIndicator.Partial -> "Resume Download"
         DownloadIndicator.Downloaded -> "Downloaded"
         DownloadIndicator.Failed -> "Retry Download"
@@ -72,36 +77,9 @@ fun DownloadButton(
         modifier = modifier.semantics { contentDescription = description }
     ) {
         when (state) {
-            DownloadIndicator.NotDownloaded ->
-                Icon(imageVector = Icons.Rounded.ArrowDownward, contentDescription = null)
-
-            is DownloadIndicator.InProgress -> Box(contentAlignment = Alignment.Center) {
-                DownloadRing(
-                    progress = state.progress,
-                    size = 24.dp,
-                    strokeWidth = 2.5.dp,
-                    color = LocalContentColor.current
-                )
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(LocalContentColor.current, RoundedCornerShape(2.dp))
-                )
-            }
-
-            is DownloadIndicator.Partial -> Box(contentAlignment = Alignment.Center) {
-                DownloadRing(
-                    progress = state.progress,
-                    size = 24.dp,
-                    strokeWidth = 2.5.dp,
-                    color = LocalContentColor.current
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDownward,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp)
-                )
-            }
+            DownloadIndicator.NotDownloaded -> RingedArrow(progress = 0F, active = false)
+            is DownloadIndicator.InProgress -> RingedArrow(progress = state.progress, active = true)
+            is DownloadIndicator.Partial -> RingedArrow(progress = state.progress, active = false)
             DownloadIndicator.Downloaded -> Icon(
                 imageVector = Icons.Rounded.ArrowCircleDown,
                 contentDescription = null,
@@ -119,7 +97,7 @@ fun DownloadButton(
 
 /**
  * [DownloadButton] for something downloaded as a whole, such as an album or a playlist. Tapping
- * downloads it (resuming where it stopped, retrying what failed), stops a running download after
+ * downloads it (resuming where it stopped, retrying what failed), pauses a running download after
  * asking (what has arrived is kept), or, once everything is there, removes it after asking.
  * [name] is what the questions call it; [completedCount] of [totalCount] tracks are on the device.
  */
@@ -178,6 +156,48 @@ fun GroupDownloadButton(
 }
 
 /**
+ * The download rows for the options sheet of something downloaded as a whole, for its [state].
+ * [hasPending] says some of it is on its way, paused or failed, which is what Cancel discards.
+ * Removing asks first; [freedBytes], when known, is the space it gives back.
+ */
+@Composable
+fun groupDownloadOptions(
+    state: DownloadIndicator,
+    name: String,
+    hasPending: Boolean,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onCancelPending: () -> Unit,
+    onRemove: () -> Unit,
+    freedBytes: Long? = null,
+): List<ItemOption> {
+    val startDownload = rememberDownloadStarter()
+    var confirmRemoval by remember { mutableStateOf(false) }
+    if (confirmRemoval) {
+        RemoveDownloadDialog(
+            name = name,
+            onConfirm = {
+                confirmRemoval = false
+                onRemove()
+            },
+            onDismiss = { confirmRemoval = false },
+            freedBytes = freedBytes
+        )
+    }
+    val download = { label: String -> ItemOption(R.drawable.arrow_downward, label) { startDownload(onDownload) } }
+    val cancel = ItemOption(R.drawable.download_cancel, "Cancel Download", onCancelPending)
+    val remove = ItemOption(R.drawable.download_remove, "Remove Download") { confirmRemoval = true }
+    return when (state) {
+        DownloadIndicator.NotDownloaded -> listOf(download("Download"))
+        is DownloadIndicator.InProgress ->
+            listOf(ItemOption(R.drawable.pause_icon, "Pause Download", onPause), cancel)
+        is DownloadIndicator.Partial -> listOfNotNull(download("Resume Download"), cancel.takeIf { hasPending }, remove)
+        DownloadIndicator.Failed -> listOf(download("Retry Download"), cancel)
+        DownloadIndicator.Downloaded -> listOf(remove)
+    }
+}
+
+/**
  * The small mark a track row shows once the track is downloaded: a ring while it downloads, a still
  * ring when it stopped part way and an error mark when it failed.
  */
@@ -219,14 +239,44 @@ fun TrackDownloadMark(state: DownloadIndicator, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun RingedArrow(progress: Float?, active: Boolean) {
+    val arrowAlpha = if (active) {
+        val pulse by rememberInfiniteTransition(label = "downloading").animateFloat(
+            initialValue = 1F,
+            targetValue = .3F,
+            animationSpec = infiniteRepeatable(tween(durationMillis = 700), RepeatMode.Reverse),
+            label = "downloadingArrow"
+        )
+        pulse
+    } else 1F
+    Box(contentAlignment = Alignment.Center) {
+        DownloadRing(
+            progress = progress,
+            size = 24.dp,
+            strokeWidth = 2.dp,
+            color = LocalContentColor.current,
+            trackAlpha = .4F
+        )
+        Icon(
+            imageVector = Icons.Rounded.ArrowDownward,
+            contentDescription = null,
+            modifier = Modifier
+                .size(13.dp)
+                .alpha(arrowAlpha)
+        )
+    }
+}
+
+@Composable
 private fun DownloadRing(
     progress: Float?,
     size: Dp,
     strokeWidth: Dp,
     color: Color,
     modifier: Modifier = Modifier,
+    trackAlpha: Float = .25F,
 ) {
-    val trackColor = color.copy(alpha = .25F)
+    val trackColor = color.copy(alpha = trackAlpha)
     if (progress == null) {
         CircularProgressIndicator(
             modifier = modifier.size(size),

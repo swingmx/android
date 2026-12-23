@@ -960,7 +960,7 @@ internal fun OfflineResultsCard(
 }
 
 internal fun DownloadStatus?.toIndicator(): DownloadIndicator = when (this?.state) {
-    null -> DownloadIndicator.NotDownloaded
+    null, DownloadState.NOT_DOWNLOADED -> DownloadIndicator.NotDownloaded
     DownloadState.COMPLETED -> DownloadIndicator.Downloaded
     DownloadState.FAILED -> DownloadIndicator.Failed
     DownloadState.QUEUED, DownloadState.DOWNLOADING -> DownloadIndicator.InProgress(progress)
