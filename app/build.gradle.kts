@@ -15,20 +15,29 @@ val keystoreProperties = Properties().apply {
     if (propsFile.exists()) propsFile.inputStream().use { load(it) }
 }
 
-// Local builds take their version from the latest release tag (v2.0.0 -> 2.0.0).
+// Local builds take their version from the latest release tag (v2.2.1-beta.1 -> 2.2.1-beta.1).
 // CI passes -PversionName explicitly; both derive versionCode the same way.
-val appVersionName: String = project.findProperty("versionName")?.toString()
-    ?: providers.exec {
-        commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*")
-        isIgnoreExitValue = true
-    }.standardOutput.asText.get().trim().removePrefix("v").ifEmpty { "0.0.0" }
+// A beta tag may be written v2.2.1-beta-1; the version name is 2.2.1-beta.1 either way.
+val appVersionName: String = (
+    project.findProperty("versionName")?.toString()
+        ?: providers.exec {
+            commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().trim().removePrefix("v").ifEmpty { "0.0.0" }
+    ).replace(Regex("""-beta-(\d+)$"""), "-beta.$1")
 
+// 2.2.1-beta.3 -> 2020103 and 2.2.1 -> 2020199, so a beta always sorts below the stable release
+// it leads to. Releases up to 2.2.0 shipped with major * 10000 + minor * 100 + patch and keep it.
 val appVersionCode: Int = project.findProperty("versionCode")?.toString()?.toInt()
-    ?: appVersionName.split(".")
-        .map { part -> part.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
-        .plus(listOf(0, 0, 0))
-        .take(3)
-        .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+    ?: run {
+        val parts = Regex("""(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?""").matchEntire(appVersionName)?.groupValues
+        val (major, minor, patch) = parts?.subList(1, 4)?.map(String::toInt) ?: listOf(0, 0, 0)
+        val beta = parts?.get(4)?.toIntOrNull()
+        require(beta == null || beta in 1..98) { "Beta number must be between 1 and 98: $appVersionName" }
+        val legacy = major * 10000 + minor * 100 + patch
+        if (beta == null && legacy <= 20200) legacy
+        else major * 1_000_000 + minor * 10_000 + patch * 100 + (beta ?: 99)
+    }
 
 android {
     namespace = "com.android.swingmusic"
