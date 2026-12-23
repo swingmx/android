@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "versionName": "2.2.1-beta.1",
+      "versionCode": 2020101,
+      "date": "2026-12-23",
+      "channel": "beta",
+      "changes": [
+        {
+          "type": "tweak",
+          "text": "Beta builds now say so in their version: this one is 2.2.1-beta.1. Nothing else has changed since 2.2.0, the first downloads beta"
+        }
+      ]
+    },
+    {
       "versionName": "2.2.0",
       "versionCode": 20200,
       "date": "2026-12-23",
