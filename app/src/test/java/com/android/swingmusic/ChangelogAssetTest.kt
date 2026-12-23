@@ -46,7 +46,12 @@ class ChangelogAssetTest {
     fun `every release is well formed`() {
         releases.forEach { release ->
             val version = release["versionName"].asString
-            assertTrue("$version: versionName must look like x.y.z", Regex("""\d+\.\d+\.\d+""").matches(version))
+            assertTrue(
+                "$version: versionName must look like x.y.z or x.y.z-beta.n",
+                Regex("""\d+\.\d+\.\d+(-beta\.\d+)?""").matches(version)
+            )
+            assertEquals("$version: versionCode", expectedVersionCode(version), release["versionCode"].asInt)
+            if ("-beta" in version) assertEquals("$version: channel", "beta", release["channel"].asString)
             assertTrue("$version: date must be yyyy-MM-dd", Regex("""\d{4}-\d{2}-\d{2}""").matches(release["date"].asString))
             assertTrue("$version: channel", release["channel"].asString in setOf("stable", "beta"))
 
@@ -63,5 +68,15 @@ class ChangelogAssetTest {
             val highlightFlags = changes.map { it["highlight"]?.asBoolean == true }
             assertEquals("$version: highlights must come first", highlightFlags.sortedDescending(), highlightFlags)
         }
+    }
+
+    /** The same rule as app/build.gradle.kts: what a build named [versionName] reports as its version code. */
+    private fun expectedVersionCode(versionName: String): Int {
+        val parts = Regex("""(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?""").matchEntire(versionName)!!.groupValues
+        val (major, minor, patch) = parts.subList(1, 4).map(String::toInt)
+        val beta = parts[4].toIntOrNull()
+        val legacy = major * 10000 + minor * 100 + patch
+        return if (beta == null && legacy <= 20200) legacy
+        else major * 1_000_000 + minor * 10_000 + patch * 100 + (beta ?: 99)
     }
 }
