@@ -1,6 +1,55 @@
 {
   "releases": [
     {
+      "versionName": "2.2.0",
+      "versionCode": 20200,
+      "date": "2026-12-23",
+      "channel": "beta",
+      "changes": [
+        {
+          "type": "new",
+          "text": "Downloads: keep tracks, albums, playlists, artists, folders, mixes and your Favourites on your phone and play them without the server",
+          "highlight": true,
+          "link": { "label": "Details", "url": "https://github.com/swingmx/android/issues/164" }
+        },
+        {
+          "type": "new",
+          "text": "Downloads carry on after you close the app, wait for the network instead of failing, and can be paused, resumed or cancelled from the notification",
+          "highlight": true
+        },
+        {
+          "type": "new",
+          "text": "Offline, your downloaded albums, playlists, artists, folders and search still open, with artwork and lyrics",
+          "highlight": true
+        },
+        {
+          "type": "new",
+          "text": "A Downloads screen in Library: everything on your phone, what is still on its way, and how much space it takes"
+        },
+        {
+          "type": "new",
+          "text": "Storage settings: Wi-Fi only, download quality (on servers that can convert) and how much streamed music to keep"
+        },
+        {
+          "type": "new",
+          "text": "Recently streamed songs are kept for a while, so replaying them uses no data"
+        },
+        {
+          "type": "new",
+          "text": "Plays made offline are added to your listening history when the server is back"
+        },
+        {
+          "type": "new",
+          "text": "Logging out keeps your downloads for next time, unless you tick \"Also delete downloads\""
+        },
+        {
+          "type": "fixed",
+          "text": "Reordering the queue after Play Next or Add to Queue now shows the new order straight away",
+          "link": { "label": "Details", "url": "https://github.com/swingmx/android/issues/183" }
+        }
+      ]
+    },
+    {
       "versionName": "2.1.1",
       "versionCode": 20101,
       "date": "2026-11-10",
